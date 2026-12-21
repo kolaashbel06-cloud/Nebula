@@ -19,6 +19,11 @@ Le projet Supabase `nebula` est déjà créé, avec le schéma appliqué (tables
 
 Dans Supabase > Authentication > Providers, garde Email activé. Désactive « Confirm email » si tu veux te connecter sans valider ton adresse.
 
+## Fonctions
+
+- Pièces jointes (📎) : images, PDF, texte/code, audio (10 Mo par fichier, 5 fichiers, 15 Mo au total). Les fichiers sont envoyés à Gemini mais pas sauvegardés dans Supabase, seul leur nom l'est.
+- Dictée vocale (🎤) : la parole est transcrite dans le champ de saisie, en français si disponible.
+
 ## Gemini
 
 La clé et le modèle sont dans `app_config.dart`. Le modèle par défaut est `gemini-flash-latest`, modifiable dans Réglages. Si le modèle est introuvable, Nébula en cherche un autre automatiquement.
@@ -28,7 +33,7 @@ La clé et le modèle sont dans `app_config.dart`. Le modèle par défaut est `g
 ```
 lib/main.dart
 lib/core/        app_config, app_strings, app_theme, validators
-lib/models/      message_model, conversation_model
+lib/models/      message_model, conversation_model, attachment_model
 lib/services/    gemini_service, auth_service, chat_repository, settings_service
 lib/screens/     splash, auth_gate, auth, chat, settings
 lib/widgets/     pill_text_field, nebula_button, nebula_background, message_bubble, typing_indicator, history_drawer

@@ -8,6 +8,7 @@ class PillTextField extends StatelessWidget {
     this.controller,
     this.hint,
     this.icon,
+    this.prefix,
     this.obscure = false,
     this.keyboardType,
     this.minLines = 1,
@@ -22,6 +23,7 @@ class PillTextField extends StatelessWidget {
   final TextEditingController? controller;
   final String? hint;
   final IconData? icon;
+  final Widget? prefix;
   final bool obscure;
   final TextInputType? keyboardType;
   final int minLines;
@@ -49,7 +51,7 @@ class PillTextField extends StatelessWidget {
       style: const TextStyle(fontSize: 16),
       decoration: InputDecoration(
         hintText: hint,
-        prefixIcon: icon == null ? null : Icon(icon),
+        prefixIcon: prefix ?? (icon == null ? null : Icon(icon)),
         suffixIcon: suffix,
         filled: true,
         fillColor: NebulaColors.lilacA(0.10),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nebula/core/app_theme.dart';
+import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
 import 'package:nebula/widgets/typing_indicator.dart';
 
@@ -43,6 +44,7 @@ class MessageBubble extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
+            ...message.attachments.map((a) => _attachmentView(a, fg)),
             if (waiting)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 6),
@@ -74,6 +76,46 @@ class MessageBubble extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _attachmentView(Attachment a, Color fg) {
+    Widget pill() => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: NebulaColors.indigoA(0.25),
+            borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.attach_file_rounded, size: 16, color: fg),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  a.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: fg, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: a.isImage
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Image.memory(
+                a.bytes,
+                height: 150,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stack) => pill(),
+              ),
+            )
+          : pill(),
     );
   }
 
