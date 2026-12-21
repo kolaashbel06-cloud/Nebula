@@ -1,0 +1,98 @@
+name: Build Nébula APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Installer Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Ranger les fichiers
+        shell: bash
+        run: |
+          # ranger <motif -name> <dossier cible> : déplace les fichiers de la racine
+          ranger() {
+            find . -maxdepth 1 -type f -name "$1" -print0 | while IFS= read -r -d '' f; do
+              mkdir -p "$2"
+              mv "$f" "$2/"
+              echo "  $(basename "$f") -> $2/"
+            done
+          }
+
+          ranger "main.dart"              lib
+          ranger "app_config.dart"        lib/core
+          ranger "app_strings.dart"       lib/core
+          ranger "app_theme.dart"         lib/core
+          ranger "validators.dart"        lib/core
+          ranger "*_model.dart"           lib/models
+          ranger "*_service.dart"         lib/services
+          ranger "chat_repository.dart"   lib/services
+          ranger "*_screen.dart"          lib/screens
+          ranger "auth_gate.dart"         lib/screens
+          ranger "pill_text_field.dart"   lib/widgets
+          ranger "nebula_button.dart"     lib/widgets
+          ranger "nebula_background.dart" lib/widgets
+          ranger "message_bubble.dart"    lib/widgets
+          ranger "typing_indicator.dart"  lib/widgets
+          ranger "history_drawer.dart"    lib/widgets
+          ranger "icon.png"               assets/icon
+          ranger "supabase_schema.sql"    supabase
+          ranger "widget_test.dart"       test
+
+          test -f lib/main.dart || { echo "ERREUR : main.dart introuvable"; exit 1; }
+          echo "Rangement terminé."
+
+      - name: Préparer le dossier Android
+        shell: bash
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --project-name nebula --org com.nebula /tmp/scaffold
+            cp -r /tmp/scaffold/android ./android
+          fi
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          # Permission Internet (nécessaire en release pour joindre Gemini et Supabase)
+          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
+          fi
+          sed -i 's|android:label="[^"]*"|android:label="Nébula"|' "$MANIFEST"
+
+      - name: Installer les dépendances
+        run: flutter pub get
+
+      - name: Générer l'icône
+        run: dart run flutter_launcher_icons
+
+      - name: Compiler l'APK
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          ARGS=""
+          if [ -n "$SUPABASE_URL" ]; then ARGS="$ARGS --dart-define=SUPABASE_URL=$SUPABASE_URL"; fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then ARGS="$ARGS --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"; fi
+          flutter build apk --release $ARGS
+          cp build/app/outputs/flutter-apk/app-release.apk Nebula.apk
+
+      - name: Publier l'APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nebula-apk
+          path: Nebula.apk
