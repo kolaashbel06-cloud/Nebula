@@ -2,7 +2,7 @@
 
 IA conversationnelle en Flutter/Dart, propulsée par l'API gratuite Gemini, avec comptes et historique via Supabase.
 
-Identité visuelle : indigo `#14093A` + lilas `#C77DFF`. Tous les champs de saisie sont des pilules très arrondies.
+Identité visuelle : bleu marine `#020B4D` + blanc (tirés de l'icône), thème clair, sombre ou système, police serif par défaut. Les champs de saisie sont des pilules très arrondies.
 
 ## Mettre le projet sur GitHub
 
@@ -21,7 +21,10 @@ Dans Supabase > Authentication > Providers, garde Email activé. Désactive « C
 
 ## Fonctions
 
-- Pièces jointes (📎) : images et fichiers texte/code (10 Mo par fichier, 5 fichiers, 15 Mo au total). Les fichiers sont envoyés au modèle mais pas sauvegardés dans Supabase, seul leur nom l'est.
+- Bouton + : prendre une photo, ajouter des photos ou des fichiers.
+- Choix du modèle depuis le chat, bouton stop, régénérer une réponse, renommer une conversation.
+- Réglages > Apparence : thème clair / sombre / système et style de police.
+- Pièces jointes : images et fichiers texte/code (10 Mo par fichier, 5 fichiers, 15 Mo au total). Les fichiers sont envoyés au modèle mais pas sauvegardés dans Supabase, seul leur nom l'est.
 - Dictée vocale (🎤) : la parole est transcrite dans le champ de saisie, en français si disponible.
 
 ## Fournisseur d'IA (gratuit)
@@ -38,11 +41,11 @@ Si un modèle n'existe plus, Nébula en cherche un autre automatiquement.
 
 ```
 lib/main.dart
-lib/core/        app_config, app_strings, app_theme, validators
+lib/core/        app_config, app_strings, app_theme, app_state, validators
 lib/models/      message_model, conversation_model, attachment_model
 lib/services/    llm_service, auth_service, chat_repository, settings_service
 lib/screens/     splash, auth_gate, auth, chat, settings
-lib/widgets/     pill_text_field, nebula_button, nebula_background, message_bubble, typing_indicator, history_drawer
+lib/widgets/     pill_text_field, nebula_button, nebula_background, message_bubble, typing_indicator, history_drawer, model_picker_sheet
 assets/icon/     icon.png
 supabase/        supabase_schema.sql
 test/            widget_test.dart

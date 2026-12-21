@@ -5,73 +5,46 @@ import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
 import 'package:nebula/widgets/typing_indicator.dart';
 
-/// Bulle de message avec un mini rendu Markdown (gras, code, listes).
+/// Message de l'utilisateur (bulle) ou de Nébula (texte libre, avec actions).
 class MessageBubble extends StatelessWidget {
-  const MessageBubble({super.key, required this.message});
+  const MessageBubble({
+    super.key,
+    required this.message,
+    this.streaming = false,
+    this.onRegenerate,
+  });
 
   final ChatMessage message;
+  final bool streaming;
+  final VoidCallback? onRegenerate;
 
   @override
   Widget build(BuildContext context) {
-    final isUser = message.isUser;
+    final p = AppPalette.of(context);
+    return message.isUser ? _user(context, p) : _assistant(context, p);
+  }
+
+  Widget _user(BuildContext context, AppPalette p) {
     final maxWidth = MediaQuery.of(context).size.width * 0.84;
-    final fg = isUser
-        ? NebulaColors.indigo
-        : (message.isError ? NebulaColors.danger : NebulaColors.text);
-    final bg = isUser ? NebulaColors.lilac : NebulaColors.lilacA(0.10);
-    final radius = BorderRadius.only(
-      topLeft: const Radius.circular(22),
-      topRight: const Radius.circular(22),
-      bottomLeft: Radius.circular(isUser ? 22 : 6),
-      bottomRight: Radius.circular(isUser ? 6 : 22),
-    );
-
-    final waiting = !isUser && message.content.isEmpty;
-    final canCopy = !isUser && !message.isError && message.content.isNotEmpty;
-
     return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+      alignment: Alignment.centerRight,
       child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 5),
+        margin: const EdgeInsets.symmetric(vertical: 8),
         constraints: BoxConstraints(maxWidth: maxWidth),
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         decoration: BoxDecoration(
-          color: bg,
-          borderRadius: radius,
-          border: isUser ? null : Border.all(color: NebulaColors.lilacA(0.18)),
+          color: p.surfaceHigh,
+          borderRadius: BorderRadius.circular(22),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            ...message.attachments.map((a) => _attachmentView(a, fg)),
-            if (waiting)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 6),
-                child: TypingIndicator(),
-              )
-            else
-              ..._blocks(message.content, fg),
-            if (canCopy)
-              Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: 'Copier',
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  iconSize: 16,
-                  icon: Icon(Icons.copy_rounded, color: NebulaColors.lilacA(0.7)),
-                  onPressed: () {
-                    Clipboard.setData(ClipboardData(text: message.content));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Copié'),
-                        duration: Duration(seconds: 1),
-                      ),
-                    );
-                  },
-                ),
+            ...message.attachments.map((a) => _attachmentView(a, p)),
+            if (message.content.isNotEmpty)
+              SelectableText(
+                message.content,
+                style: AppFonts.content(context, size: 16),
               ),
           ],
         ),
@@ -79,24 +52,95 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _attachmentView(Attachment a, Color fg) {
+  Widget _assistant(BuildContext context, AppPalette p) {
+    final waiting = message.content.isEmpty;
+    final fg = message.isError ? p.danger : p.text;
+    final canAct = !waiting && !message.isError && !streaming;
+
+    Widget body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (waiting)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: TypingIndicator(),
+          )
+        else
+          ..._blocks(context, p, message.content, fg),
+        if (canAct)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              children: [
+                _action(p, Icons.copy_rounded, 'Copier', () {
+                  Clipboard.setData(ClipboardData(text: message.content));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Copié'),
+                      duration: Duration(seconds: 1),
+                    ),
+                  );
+                }),
+                if (onRegenerate != null)
+                  _action(p, Icons.refresh_rounded, 'Régénérer', onRegenerate!),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    if (message.isError) {
+      body = Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: p.danger.withValues(alpha: 0.5)),
+        ),
+        child: body,
+      );
+    }
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: body,
+      ),
+    );
+  }
+
+  Widget _action(AppPalette p, IconData icon, String tooltip, VoidCallback onTap) {
+    return IconButton(
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      iconSize: 19,
+      icon: Icon(icon, color: p.muted),
+      onPressed: onTap,
+    );
+  }
+
+  Widget _attachmentView(Attachment a, AppPalette p) {
     Widget pill() => Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: NebulaColors.indigoA(0.25),
+            color: p.surface,
             borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+            border: Border.all(color: p.border),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.attach_file_rounded, size: 16, color: fg),
+              Icon(Icons.insert_drive_file_outlined, size: 16, color: p.muted),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
                   a.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: fg, fontSize: 13),
+                  style: TextStyle(color: p.text, fontSize: 13),
                 ),
               ),
             ],
@@ -121,7 +165,7 @@ class MessageBubble extends StatelessWidget {
 
   static final RegExp _langLine = RegExp(r'^[a-zA-Z0-9+#_-]{0,15}$');
 
-  List<Widget> _blocks(String text, Color fg) {
+  List<Widget> _blocks(BuildContext context, AppPalette p, String text, Color fg) {
     final widgets = <Widget>[];
     final parts = text.split('```');
     for (var i = 0; i < parts.length; i++) {
@@ -137,17 +181,16 @@ class MessageBubble extends StatelessWidget {
             margin: const EdgeInsets.symmetric(vertical: 6),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: NebulaColors.indigoA(0.75),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: NebulaColors.lilacA(0.2)),
+              color: p.surfaceHigh,
+              borderRadius: BorderRadius.circular(14),
             ),
             child: SelectableText(
               part.trimRight(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'monospace',
                 fontSize: 13,
                 height: 1.4,
-                color: NebulaColors.text,
+                color: p.text,
               ),
             ),
           ),
@@ -156,8 +199,8 @@ class MessageBubble extends StatelessWidget {
         widgets.add(
           SelectableText.rich(
             TextSpan(
-              style: TextStyle(color: fg, fontSize: 15.5, height: 1.45),
-              children: _inline(_cleanLines(part.trim())),
+              style: AppFonts.content(context, size: 16.5, color: fg, height: 1.55),
+              children: _inline(p, _cleanLines(part.trim())),
             ),
           ),
         );
@@ -177,7 +220,7 @@ class MessageBubble extends StatelessWidget {
     }).join('\n');
   }
 
-  List<InlineSpan> _inline(String text) {
+  List<InlineSpan> _inline(AppPalette p, String text) {
     final spans = <InlineSpan>[];
     final re = RegExp(r'\*\*(.+?)\*\*|`([^`\n]+)`');
     var last = 0;
@@ -196,7 +239,7 @@ class MessageBubble extends StatelessWidget {
           style: TextStyle(
             fontFamily: 'monospace',
             fontSize: 14,
-            backgroundColor: NebulaColors.indigoA(0.55),
+            backgroundColor: p.surfaceHigh,
           ),
         ));
       }

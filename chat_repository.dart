@@ -54,4 +54,23 @@ class ChatRepository {
     if (!enabled) return;
     await _db.from('conversations').delete().eq('id', id);
   }
+
+  Future<void> renameConversation(String id, String title) async {
+    if (!enabled) return;
+    await _db.from('conversations').update({'title': title}).eq('id', id);
+  }
+
+  /// Supprime la dernière réponse de Nébula (utilisé par « Régénérer »).
+  Future<void> deleteLastModelMessage(String conversationId) async {
+    if (!enabled) return;
+    final rows = await _db
+        .from('messages')
+        .select('id')
+        .eq('conversation_id', conversationId)
+        .eq('role', 'model')
+        .order('created_at', ascending: false)
+        .limit(1);
+    if (rows.isEmpty) return;
+    await _db.from('messages').delete().eq('id', rows.first['id']);
+  }
 }

@@ -1,5 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:nebula/core/app_config.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/app_theme.dart';
@@ -12,7 +15,7 @@ import 'package:nebula/services/llm_service.dart';
 import 'package:nebula/services/settings_service.dart';
 import 'package:nebula/widgets/history_drawer.dart';
 import 'package:nebula/widgets/message_bubble.dart';
-import 'package:nebula/widgets/nebula_background.dart';
+import 'package:nebula/widgets/model_picker_sheet.dart';
 import 'package:nebula/widgets/nebula_button.dart';
 import 'package:nebula/widgets/pill_text_field.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -29,13 +32,15 @@ class _ChatScreenState extends State<ChatScreen> {
   final _repo = ChatRepository();
   final _controller = TextEditingController();
   final _scroll = ScrollController();
+  final _stt = SpeechToText();
+  final _imagePicker = ImagePicker();
   final List<ChatMessage> _messages = [];
   final List<Attachment> _pending = [];
-  final SpeechToText _stt = SpeechToText();
 
   List<Conversation> _conversations = [];
   String? _conversationId;
   bool _sending = false;
+  bool _stopRequested = false;
   bool _loadingConversation = false;
   bool _sttReady = false;
   bool _listening = false;
@@ -57,6 +62,8 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  // ---------------------------------------------------------------- réglages
+
   Future<void> _loadSettings() async {
     _llm.apiKey = (await SettingsService.getApiKey()) ?? AppConfig.llmApiKey;
     _llm.baseUrl = (await SettingsService.getBaseUrl()) ?? AppConfig.llmBaseUrl;
@@ -65,6 +72,34 @@ class _ChatScreenState extends State<ChatScreen> {
         (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
     if (mounted) setState(() {});
   }
+
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+    );
+    await _loadSettings();
+  }
+
+  String get _modelLabel {
+    final m = _llm.model;
+    if (m == 'openrouter/free') return 'Auto gratuit';
+    final s = m.split('/').last.replaceAll(':free', '');
+    return s.length > 16 ? '${s.substring(0, 16)}…' : s;
+  }
+
+  Future<void> _pickModel() async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => ModelPickerSheet(service: _llm),
+    );
+    if (chosen == null) return;
+    _llm.model = chosen;
+    await SettingsService.setModel(chosen);
+    if (mounted) setState(() {});
+  }
+
+  // -------------------------------------------------------------- historique
 
   Future<void> _refreshHistory() async {
     try {
@@ -111,6 +146,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_sending) return;
     setState(() {
       _messages.clear();
+      _pending.clear();
       _conversationId = null;
     });
   }
@@ -140,46 +176,128 @@ class _ChatScreenState extends State<ChatScreen> {
     await _refreshHistory();
   }
 
-  Future<void> _openSettings() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+  Future<void> _renameConversation(Conversation c) async {
+    final ctrl = TextEditingController(text: c.title);
+    final p = AppPalette.of(context);
+    final title = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        title: const Text('Renommer'),
+        content: PillTextField(controller: ctrl, hint: 'Titre', autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Enregistrer'),
+          ),
+        ],
+      ),
     );
-    await _loadSettings();
+    if (title == null || title.isEmpty) return;
+    await _persist(() => _repo.renameConversation(c.id, title));
+    await _refreshHistory();
   }
 
-  Future<void> _pickFiles() async {
+  // ---------------------------------------------------------- pièces jointes
+
+  bool _addAttachment(String name, Uint8List? bytes, String? mime) {
+    if (bytes == null || mime == null) {
+      _toast('Fichier non pris en charge : $name');
+      return true;
+    }
+    if (bytes.length > 10 * 1024 * 1024) {
+      _toast('$name dépasse 10 Mo.');
+      return true;
+    }
+    final total =
+        _pending.fold<int>(0, (sum, a) => sum + a.bytes.length) + bytes.length;
+    if (_pending.length >= 5 || total > 15 * 1024 * 1024) {
+      _toast('Trop de fichiers : 5 maximum, 15 Mo au total.');
+      return false;
+    }
+    _pending.add(Attachment(name: name, mimeType: mime, bytes: bytes));
+    return true;
+  }
+
+  Future<void> _pickFiles({bool imagesOnly = false}) async {
     try {
       final result = await FilePicker.platform.pickFiles(
         allowMultiple: true,
         withData: true,
-        type: FileType.custom,
-        allowedExtensions: Attachment.supportedExtensions,
+        type: imagesOnly ? FileType.image : FileType.custom,
+        allowedExtensions: imagesOnly ? null : Attachment.supportedExtensions,
       );
       if (result == null) return;
       for (final f in result.files) {
-        final bytes = f.bytes;
         final mime = Attachment.mimeFromExtension(f.extension);
-        if (bytes == null || mime == null) {
-          _toast('Fichier non pris en charge : ${f.name}');
-          continue;
-        }
-        if (bytes.length > 10 * 1024 * 1024) {
-          _toast('${f.name} dépasse 10 Mo.');
-          continue;
-        }
-        final total =
-            _pending.fold<int>(0, (sum, a) => sum + a.bytes.length) + bytes.length;
-        if (_pending.length >= 5 || total > 15 * 1024 * 1024) {
-          _toast('Trop de fichiers : 5 maximum, 15 Mo au total.');
-          break;
-        }
-        _pending.add(Attachment(name: f.name, mimeType: mime, bytes: bytes));
+        if (!_addAttachment(f.name, f.bytes, mime)) break;
       }
       if (mounted) setState(() {});
     } catch (_) {
       _toast("Impossible d'ouvrir le sélecteur de fichiers.");
     }
   }
+
+  Future<void> _takePhoto() async {
+    try {
+      final shot = await _imagePicker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1600,
+        imageQuality: 85,
+      );
+      if (shot == null) return;
+      final bytes = await shot.readAsBytes();
+      _addAttachment(
+        'photo_${DateTime.now().millisecondsSinceEpoch}.jpg',
+        bytes,
+        'image/jpeg',
+      );
+      if (mounted) setState(() {});
+    } catch (_) {
+      _toast("Impossible d'ouvrir l'appareil photo.");
+    }
+  }
+
+  Future<void> _showAddMenu() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _menuTile(ctx, Icons.photo_camera_outlined, 'Prendre une photo', 'camera'),
+            _menuTile(ctx, Icons.image_outlined, 'Ajouter des photos', 'photos'),
+            _menuTile(ctx, Icons.attach_file_rounded, 'Ajouter des fichiers', 'files'),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    switch (choice) {
+      case 'camera':
+        await _takePhoto();
+      case 'photos':
+        await _pickFiles(imagesOnly: true);
+      case 'files':
+        await _pickFiles();
+    }
+  }
+
+  Widget _menuTile(BuildContext ctx, IconData icon, String label, String value) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(label),
+      onTap: () => Navigator.pop(ctx, value),
+    );
+  }
+
+  // --------------------------------------------------------------- dictée
 
   Future<void> _toggleListening() async {
     if (_listening) {
@@ -229,12 +347,7 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  IconData _iconFor(Attachment a) {
-    if (a.isImage) return Icons.image_outlined;
-    if (a.isPdf) return Icons.picture_as_pdf_outlined;
-    if (a.isAudio) return Icons.audiotrack_outlined;
-    return Icons.insert_drive_file_outlined;
-  }
+  // ----------------------------------------------------------------- envoi
 
   Future<void> _send([String? preset]) async {
     final text = (preset ?? _controller.text).trim();
@@ -248,16 +361,10 @@ class _ChatScreenState extends State<ChatScreen> {
     _pending.clear();
 
     final userMsg = ChatMessage.local('user', text, attachments: atts);
-    final botMsg = ChatMessage.local('model', '');
-    setState(() {
-      _messages
-        ..add(userMsg)
-        ..add(botMsg);
-      _sending = true;
-    });
+    setState(() => _messages.add(userMsg));
     _scrollToEnd();
 
-    // 1) Sauvegarde du message de l'utilisateur (le texte et le nom des fichiers)
+    // Sauvegarde du message de l'utilisateur (texte + nom des fichiers)
     final saved = [
       if (text.isNotEmpty) text,
       for (final a in atts) '📎 ${a.name}',
@@ -271,10 +378,35 @@ class _ChatScreenState extends State<ChatScreen> {
       if (id != null) await _repo.addMessage(id, 'user', saved);
     });
 
-    // 2) Réponse de Gemini en streaming
+    await _generate();
+  }
+
+  Future<void> _regenerate() async {
+    if (_sending || _messages.isEmpty || _messages.last.isUser) return;
+    final removed = _messages.last;
+    setState(() => _messages.removeLast());
+    if (!removed.isError) {
+      await _persist(() async {
+        final id = _conversationId;
+        if (id != null) await _repo.deleteLastModelMessage(id);
+      });
+    }
+    await _generate();
+  }
+
+  Future<void> _generate() async {
+    final botMsg = ChatMessage.local('model', '');
+    setState(() {
+      _messages.add(botMsg);
+      _sending = true;
+      _stopRequested = false;
+    });
+    _scrollToEnd();
+
     try {
       final history = _messages
           .where((m) =>
+              m != botMsg &&
               !m.isError &&
               (m.content.trim().isNotEmpty || m.attachments.isNotEmpty))
           .toList();
@@ -284,10 +416,14 @@ class _ChatScreenState extends State<ChatScreen> {
         if (!mounted) return;
         setState(() => botMsg.content = buffer.toString());
         _scrollToEnd(jump: true);
+        if (_stopRequested) break;
       }
       if (buffer.isEmpty) {
-        throw LlmException(
-            "Nébula n'a rien répondu. Reformule ta question.");
+        if (_stopRequested) {
+          if (mounted) setState(() => _messages.remove(botMsg));
+          return;
+        }
+        throw LlmException("Nébula n'a rien répondu. Reformule ta question.");
       }
       await _persist(() async {
         final id = _conversationId;
@@ -296,126 +432,130 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        botMsg.content =
-            e is LlmException ? e.message : 'Erreur inattendue : $e';
+        botMsg.content = e is LlmException ? e.message : 'Erreur inattendue : $e';
         botMsg.isError = true;
       });
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _stopRequested = false;
+        });
+      }
       _refreshHistory();
     }
   }
 
+  // ------------------------------------------------------------------- UI
+
   @override
   Widget build(BuildContext context) {
-    return NebulaBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        drawer: HistoryDrawer(
-          conversations: _conversations,
-          currentId: _conversationId,
-          persistent: _repo.enabled,
-          onSelect: _openConversation,
-          onNew: _newChat,
-          onDelete: _deleteConversation,
-          onSettings: _openSettings,
-        ),
-        appBar: AppBar(
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(9),
-                child: Image.asset('assets/icon/icon.png', width: 30, height: 30),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Nébula', style: TextStyle(height: 1.1)),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 34),
-                    child: Text(
-                      'by belop',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.1,
-                        letterSpacing: 0.6,
-                        fontWeight: FontWeight.w500,
-                        color: NebulaColors.lilacA(0.85),
-                      ),
+    final p = AppPalette.of(context);
+    return Scaffold(
+      drawer: HistoryDrawer(
+        conversations: _conversations,
+        currentId: _conversationId,
+        persistent: _repo.enabled,
+        onSelect: _openConversation,
+        onNew: _newChat,
+        onDelete: _deleteConversation,
+        onRename: _renameConversation,
+        onSettings: _openSettings,
+      ),
+      appBar: AppBar(
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: Image.asset('assets/icon/icon.png', width: 30, height: 30),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Nébula', style: TextStyle(height: 1.1)),
+                Padding(
+                  padding: const EdgeInsets.only(left: 34),
+                  child: Text(
+                    'by belop',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.1,
+                      letterSpacing: 0.6,
+                      fontWeight: FontWeight.w500,
+                      color: p.muted,
                     ),
                   ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            IconButton(
-              tooltip: AppStrings.newChat,
-              icon: const Icon(Icons.add_comment_outlined),
-              onPressed: _sending ? null : _newChat,
+                ),
+              ],
             ),
           ],
         ),
-        body: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              Expanded(child: _buildBody()),
-              _buildInputBar(),
-            ],
+        actions: [
+          IconButton(
+            tooltip: AppStrings.newChat,
+            icon: const Icon(Icons.add_comment_outlined),
+            onPressed: _sending ? null : _newChat,
           ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Expanded(child: _buildBody(p)),
+            _buildComposer(p),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(AppPalette p) {
     if (_loadingConversation) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_messages.isEmpty) return _buildWelcome();
+    if (_messages.isEmpty) return _buildWelcome(p);
     return ListView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       itemCount: _messages.length,
-      itemBuilder: (context, i) => MessageBubble(message: _messages[i]),
+      itemBuilder: (context, i) {
+        final m = _messages[i];
+        final last = i == _messages.length - 1;
+        return MessageBubble(
+          message: m,
+          streaming: _sending && last && !m.isUser,
+          onRegenerate: (!_sending && last && !m.isUser) ? _regenerate : null,
+        );
+      },
     );
   }
 
-  Widget _buildWelcome() {
+  Widget _buildWelcome(AppPalette p) {
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(34),
-                boxShadow: [
-                  BoxShadow(color: NebulaColors.lilacA(0.4), blurRadius: 50),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(34),
-                child:
-                    Image.asset('assets/icon/icon.png', width: 112, height: 112),
-              ),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(30),
+              child: Image.asset('assets/icon/icon.png', width: 96, height: 96),
             ),
             const SizedBox(height: 24),
-            const Text(
+            Text(
               AppStrings.welcomeTitle,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w300),
+              style: AppFonts.content(context, size: 26, height: 1.25),
             ),
             const SizedBox(height: 8),
             Text(
               AppStrings.welcomeSubtitle,
               textAlign: TextAlign.center,
-              style: TextStyle(color: NebulaColors.lilacA(0.75)),
+              style: TextStyle(color: p.muted),
             ),
             const SizedBox(height: 24),
             Wrap(
@@ -426,11 +566,9 @@ class _ChatScreenState extends State<ChatScreen> {
                 for (final s in AppStrings.suggestions)
                   ActionChip(
                     label: Text(s),
-                    shape: StadiumBorder(
-                      side: BorderSide(color: NebulaColors.lilacA(0.35)),
-                    ),
-                    backgroundColor: NebulaColors.lilacA(0.08),
-                    labelStyle: const TextStyle(color: NebulaColors.text),
+                    shape: StadiumBorder(side: BorderSide(color: p.border)),
+                    backgroundColor: p.surface,
+                    labelStyle: TextStyle(color: p.text),
                     onPressed: () => _send(s),
                   ),
               ],
@@ -449,20 +587,50 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _pendingPill(int index) {
+  Widget _circle(
+    AppPalette p, {
+    required IconData icon,
+    required VoidCallback? onTap,
+    bool filled = false,
+    String? tooltip,
+  }) {
+    return Opacity(
+      opacity: onTap == null ? 0.35 : 1,
+      child: Tooltip(
+        message: tooltip ?? '',
+        child: Material(
+          color: filled ? p.accent : Colors.transparent,
+          shape: CircleBorder(
+            side: filled ? BorderSide.none : BorderSide(color: p.border),
+          ),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Icon(icon, size: 20, color: filled ? p.onAccent : p.text),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pendingPill(AppPalette p, int index) {
     final a = _pending[index];
+    final icon = a.isImage ? Icons.image_outlined : Icons.insert_drive_file_outlined;
     return Container(
-      height: 40,
-      padding: const EdgeInsets.only(left: 14, right: 4),
+      height: 38,
+      padding: const EdgeInsets.only(left: 12, right: 2),
       decoration: BoxDecoration(
-        color: NebulaColors.lilacA(0.12),
+        color: p.surfaceHigh,
         borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-        border: Border.all(color: NebulaColors.lilacA(0.35)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(_iconFor(a), size: 16, color: NebulaColors.lilac),
+          Icon(icon, size: 16, color: p.muted),
           const SizedBox(width: 6),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 130),
@@ -485,9 +653,15 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _buildInputBar() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+  Widget _buildComposer(AppPalette p) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 10, 10),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: p.border),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -495,64 +669,90 @@ class _ChatScreenState extends State<ChatScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: SizedBox(
-                height: 40,
+                height: 38,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: _pending.length,
                   separatorBuilder: (context, i) => const SizedBox(width: 8),
-                  itemBuilder: (context, i) => _pendingPill(i),
+                  itemBuilder: (context, i) => _pendingPill(p, i),
                 ),
               ),
             ),
+          TextField(
+            controller: _controller,
+            minLines: 1,
+            maxLines: 6,
+            keyboardType: TextInputType.multiline,
+            style: AppFonts.content(context, size: 16.5, height: 1.35),
+            decoration: InputDecoration(
+              hintText: _listening ? "Je t'écoute…" : AppStrings.inputHint,
+              hintStyle: TextStyle(color: p.muted),
+              filled: false,
+              isDense: true,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 6),
+            ),
+          ),
+          const SizedBox(height: 8),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Expanded(
-                child: PillTextField(
-                  controller: _controller,
-                  hint: _listening ? "Je t'écoute…" : AppStrings.inputHint,
-                  minLines: 1,
-                  maxLines: 5,
-                  prefix: IconButton(
-                    tooltip: 'Joindre un fichier',
-                    color: NebulaColors.lilacA(0.85),
-                    icon: const Icon(Icons.attach_file_rounded),
-                    onPressed: _sending ? null : _pickFiles,
+              _circle(p,
+                  icon: Icons.add_rounded,
+                  tooltip: 'Joindre',
+                  onTap: _sending ? null : _showAddMenu),
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                onTap: _sending ? null : _pickModel,
+                child: Container(
+                  height: 40,
+                  padding: const EdgeInsets.only(left: 14, right: 8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                    border: Border.all(color: p.border),
                   ),
-                  suffix: IconButton(
-                    tooltip: _listening ? 'Arrêter' : 'Parler',
-                    color: _listening
-                        ? NebulaColors.lilac
-                        : NebulaColors.lilacA(0.85),
-                    icon: Icon(_listening
-                        ? Icons.stop_circle_rounded
-                        : Icons.mic_none_rounded),
-                    onPressed: _sending ? null : _toggleListening,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_modelLabel, style: const TextStyle(fontSize: 14)),
+                      Icon(Icons.expand_more_rounded, size: 18, color: p.muted),
+                    ],
                   ),
                 ),
               ),
+              const Spacer(),
+              _circle(
+                p,
+                icon: _listening ? Icons.stop_rounded : Icons.mic_none_rounded,
+                filled: _listening,
+                tooltip: _listening ? 'Arrêter' : 'Parler',
+                onTap: _sending ? null : _toggleListening,
+              ),
               const SizedBox(width: 8),
-              Material(
-                color: NebulaColors.lilac,
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: _sending ? null : _send,
-                  child: SizedBox(
-                    width: 54,
-                    height: 54,
-                    child: _sending
-                        ? const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.2,
-                              color: NebulaColors.indigo,
-                            ),
-                          )
-                        : const Icon(Icons.arrow_upward_rounded,
-                            color: NebulaColors.indigo),
-                  ),
-                ),
+              ListenableBuilder(
+                listenable: _controller,
+                builder: (context, _) {
+                  if (_sending) {
+                    return _circle(
+                      p,
+                      icon: Icons.stop_rounded,
+                      filled: true,
+                      tooltip: 'Arrêter',
+                      onTap: () => setState(() => _stopRequested = true),
+                    );
+                  }
+                  final canSend =
+                      _controller.text.trim().isNotEmpty || _pending.isNotEmpty;
+                  return _circle(
+                    p,
+                    icon: Icons.arrow_upward_rounded,
+                    filled: true,
+                    tooltip: 'Envoyer',
+                    onTap: canSend ? _send : null,
+                  );
+                },
               ),
             ],
           ),

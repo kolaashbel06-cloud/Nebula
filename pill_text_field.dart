@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:nebula/core/app_theme.dart';
 
-/// Champ de saisie en pilule très arrondie, utilisé partout dans l'appli.
+/// Champ de saisie en pilule très arrondie, utilisé dans toute l'appli.
 class PillTextField extends StatelessWidget {
   const PillTextField({
     super.key,
@@ -14,6 +14,7 @@ class PillTextField extends StatelessWidget {
     this.minLines = 1,
     this.maxLines = 1,
     this.onSubmitted,
+    this.onChanged,
     this.textInputAction,
     this.suffix,
     this.autofocus = false,
@@ -29,6 +30,7 @@ class PillTextField extends StatelessWidget {
   final int minLines;
   final int maxLines;
   final ValueChanged<String>? onSubmitted;
+  final ValueChanged<String>? onChanged;
   final TextInputAction? textInputAction;
   final Widget? suffix;
   final bool autofocus;
@@ -36,6 +38,7 @@ class PillTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
     final multiline = !obscure && maxLines != 1;
     return TextField(
       controller: controller,
@@ -48,17 +51,19 @@ class PillTextField extends StatelessWidget {
           keyboardType ?? (multiline ? TextInputType.multiline : TextInputType.text),
       textInputAction: textInputAction,
       onSubmitted: onSubmitted,
-      style: const TextStyle(fontSize: 16),
+      onChanged: onChanged,
+      style: AppFonts.content(context, size: 16, height: 1.3),
       decoration: InputDecoration(
         hintText: hint,
+        hintStyle: TextStyle(color: p.muted),
         prefixIcon: prefix ?? (icon == null ? null : Icon(icon)),
         suffixIcon: suffix,
         filled: true,
-        fillColor: NebulaColors.lilacA(0.10),
-        border: AppTheme.pillBorder(NebulaColors.lilacA(0.25)),
-        enabledBorder: AppTheme.pillBorder(NebulaColors.lilacA(0.25)),
-        disabledBorder: AppTheme.pillBorder(NebulaColors.lilacA(0.12)),
-        focusedBorder: AppTheme.pillBorder(NebulaColors.lilac, 1.6),
+        fillColor: p.surface,
+        border: AppTheme.pillBorder(p.border),
+        enabledBorder: AppTheme.pillBorder(p.border),
+        disabledBorder: AppTheme.pillBorder(p.border.withValues(alpha: 0.5)),
+        focusedBorder: AppTheme.pillBorder(p.accent, 1.4),
       ),
     );
   }

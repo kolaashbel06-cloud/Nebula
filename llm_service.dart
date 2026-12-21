@@ -189,6 +189,45 @@ class LlmService {
     }
   }
 
+  /// Liste des modèles proposés par le serveur (gratuits uniquement sur OpenRouter).
+  Future<List<String>> listModels() async {
+    final key = apiKey.trim();
+    try {
+      final res = await http
+          .get(
+            Uri.parse('$_root/models'),
+            headers: key.isEmpty ? {} : {'Authorization': 'Bearer $key'},
+          )
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) {
+        throw LlmException('Impossible de charger les modèles (${res.statusCode}).');
+      }
+      final data = (jsonDecode(res.body)['data'] as List?) ?? const [];
+      var ids = data
+          .map((m) => (m as Map<String, dynamic>)['id'].toString())
+          .where((id) => !_skip.any(id.contains))
+          .toList();
+      if (_root.contains('openrouter')) {
+        ids = ids
+            .where((id) => id.endsWith(':free') || id == 'openrouter/free')
+            .toList();
+      }
+      ids.sort();
+      final i = ids.indexOf('openrouter/free');
+      if (i > 0) {
+        ids.removeAt(i);
+        ids.insert(0, 'openrouter/free');
+      }
+      return ids;
+    } on LlmException {
+      rethrow;
+    } on TimeoutException {
+      throw LlmException('Le serveur met trop de temps à répondre.');
+    } on http.ClientException {
+      throw LlmException('Connexion impossible. Vérifie ton réseau.');
+    }
+  }
+
   String _explain(int code, String body) {
     var detail = '';
     try {

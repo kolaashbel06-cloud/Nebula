@@ -26,6 +26,7 @@ class _TypingIndicatorState extends State<TypingIndicator>
 
   @override
   Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
@@ -40,7 +41,7 @@ class _TypingIndicatorState extends State<TypingIndicator>
               margin: const EdgeInsets.symmetric(horizontal: 3),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: NebulaColors.lilacA(0.3 + 0.7 * pulse),
+                color: p.muted.withValues(alpha: 0.3 + 0.7 * pulse),
               ),
             );
           }),

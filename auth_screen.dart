@@ -3,7 +3,6 @@ import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/core/validators.dart';
 import 'package:nebula/services/auth_service.dart';
-import 'package:nebula/widgets/nebula_background.dart';
 import 'package:nebula/widgets/nebula_button.dart';
 import 'package:nebula/widgets/pill_text_field.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -94,9 +93,10 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
     return Scaffold(
-      body: NebulaBackground(
-        child: SafeArea(
+      backgroundColor: p.bg,
+      body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
@@ -105,21 +105,10 @@ class _AuthScreenState extends State<AuthScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(30),
-                        boxShadow: [
-                          BoxShadow(
-                            color: NebulaColors.lilacA(0.4),
-                            blurRadius: 40,
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(30),
-                        child: Image.asset('assets/icon/icon.png',
-                            width: 96, height: 96),
-                      ),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(30),
+                      child: Image.asset('assets/icon/icon.png',
+                          width: 96, height: 96),
                     ),
                     const SizedBox(height: 20),
                     const Text(
@@ -133,7 +122,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 6),
                     Text(
                       _signUp ? 'Crée ton compte' : AppStrings.tagline,
-                      style: TextStyle(color: NebulaColors.lilacA(0.75)),
+                      style: TextStyle(color: p.muted),
                     ),
                     const SizedBox(height: 28),
                     PillTextField(
@@ -164,7 +153,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       Text(
                         _error!,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: NebulaColors.danger),
+                        style: TextStyle(color: p.danger),
                       ),
                     ],
                     if (_info != null) ...[
@@ -172,7 +161,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       Text(
                         _info!,
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: NebulaColors.lilacA(0.9)),
+                        style: TextStyle(color: p.text),
                       ),
                     ],
                     const SizedBox(height: 22),
@@ -201,7 +190,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         onPressed: _loading ? null : _forgotPassword,
                         child: Text(
                           'Mot de passe oublié ?',
-                          style: TextStyle(color: NebulaColors.lilacA(0.7)),
+                          style: TextStyle(color: p.muted),
                         ),
                       ),
                   ],
@@ -210,7 +199,6 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
           ),
         ),
-      ),
     );
   }
 }

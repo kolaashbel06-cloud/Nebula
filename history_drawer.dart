@@ -14,6 +14,7 @@ class HistoryDrawer extends StatelessWidget {
     required this.onSelect,
     required this.onNew,
     required this.onDelete,
+    required this.onRename,
     required this.onSettings,
   });
 
@@ -23,14 +24,17 @@ class HistoryDrawer extends StatelessWidget {
   final ValueChanged<Conversation> onSelect;
   final VoidCallback onNew;
   final ValueChanged<Conversation> onDelete;
+  final ValueChanged<Conversation> onRename;
   final VoidCallback onSettings;
 
   void _close(BuildContext context) => Navigator.of(context).pop();
 
   @override
   Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
     return Drawer(
-      backgroundColor: NebulaColors.indigo,
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.horizontal(right: Radius.circular(32)),
       ),
@@ -53,7 +57,7 @@ class HistoryDrawer extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w600,
-                      letterSpacing: 1.2,
+                      letterSpacing: 0.6,
                     ),
                   ),
                 ],
@@ -79,7 +83,7 @@ class HistoryDrawer extends StatelessWidget {
                         persistent
                             ? 'Aucune conversation pour le moment.'
                             : AppStrings.localMode,
-                        style: TextStyle(color: NebulaColors.lilacA(0.7)),
+                        style: TextStyle(color: p.muted),
                       ),
                     )
                   : ListView.builder(
@@ -90,15 +94,21 @@ class HistoryDrawer extends StatelessWidget {
                         return ListTile(
                           shape: const StadiumBorder(),
                           selected: c.id == currentId,
-                          selectedTileColor: NebulaColors.lilacA(0.14),
-                          selectedColor: NebulaColors.lilac,
+                          selectedTileColor: p.surfaceHigh,
+                          selectedColor: p.text,
                           title: Text(c.title,
                               maxLines: 1, overflow: TextOverflow.ellipsis),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline_rounded),
-                            iconSize: 20,
-                            tooltip: 'Supprimer',
-                            onPressed: () => onDelete(c),
+                          trailing: PopupMenuButton<String>(
+                            icon: Icon(Icons.more_horiz_rounded, color: p.muted),
+                            onSelected: (value) {
+                              _close(context);
+                              if (value == 'rename') onRename(c);
+                              if (value == 'delete') onDelete(c);
+                            },
+                            itemBuilder: (context) => const [
+                              PopupMenuItem(value: 'rename', child: Text('Renommer')),
+                              PopupMenuItem(value: 'delete', child: Text('Supprimer')),
+                            ],
                           ),
                           onTap: () {
                             _close(context);
@@ -108,7 +118,7 @@ class HistoryDrawer extends StatelessWidget {
                       },
                     ),
             ),
-            const Divider(height: 1),
+            Divider(height: 1, color: p.border),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
               child: ListTile(

@@ -6,6 +6,8 @@ class SettingsService {
   static const String _kBaseUrl = 'llm_base_url';
   static const String _kModel = 'llm_model';
   static const String _kVision = 'llm_vision_model';
+  static const String _kTheme = 'theme_mode';
+  static const String _kFont = 'font_style';
 
   static Future<String?> _get(String key) async {
     final prefs = await SharedPreferences.getInstance();
@@ -34,4 +36,10 @@ class SettingsService {
 
   static Future<String?> getVisionModel() => _get(_kVision);
   static Future<void> setVisionModel(String? v) => _set(_kVision, v);
+
+  static Future<String?> getThemeMode() => _get(_kTheme);
+  static Future<void> setThemeMode(String? v) => _set(_kTheme, v);
+
+  static Future<String?> getFontStyle() => _get(_kFont);
+  static Future<void> setFontStyle(String? v) => _set(_kFont, v);
 }

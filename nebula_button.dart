@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:nebula/core/app_theme.dart';
 
-/// Bouton en pilule, plein (lilas) ou contour.
+/// Bouton en pilule, plein ou contour.
 class NebulaButton extends StatelessWidget {
   const NebulaButton({
     super.key,
@@ -20,18 +20,17 @@ class NebulaButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
     final enabled = onPressed != null && !loading;
-    final fg = outlined ? NebulaColors.lilac : NebulaColors.indigo;
+    final fg = outlined ? p.text : p.onAccent;
     return Opacity(
-      opacity: enabled || loading ? 1 : 0.55,
+      opacity: enabled || loading ? 1 : 0.5,
       child: SizedBox(
         width: double.infinity,
         child: Material(
-          color: outlined ? Colors.transparent : NebulaColors.lilac,
+          color: outlined ? Colors.transparent : p.accent,
           shape: StadiumBorder(
-            side: outlined
-                ? BorderSide(color: NebulaColors.lilacA(0.55))
-                : BorderSide.none,
+            side: outlined ? BorderSide(color: p.border) : BorderSide.none,
           ),
           child: InkWell(
             customBorder: const StadiumBorder(),
