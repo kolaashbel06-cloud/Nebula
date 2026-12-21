@@ -8,11 +8,12 @@ import 'package:nebula/models/conversation_model.dart';
 import 'package:nebula/models/message_model.dart';
 import 'package:nebula/screens/settings_screen.dart';
 import 'package:nebula/services/chat_repository.dart';
-import 'package:nebula/services/gemini_service.dart';
+import 'package:nebula/services/llm_service.dart';
 import 'package:nebula/services/settings_service.dart';
 import 'package:nebula/widgets/history_drawer.dart';
 import 'package:nebula/widgets/message_bubble.dart';
 import 'package:nebula/widgets/nebula_background.dart';
+import 'package:nebula/widgets/nebula_button.dart';
 import 'package:nebula/widgets/pill_text_field.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -24,7 +25,7 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final _gemini = GeminiService();
+  final _llm = LlmService();
   final _repo = ChatRepository();
   final _controller = TextEditingController();
   final _scroll = ScrollController();
@@ -44,7 +45,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _loadModel();
+    _loadSettings();
     _refreshHistory();
   }
 
@@ -56,10 +57,13 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  Future<void> _loadModel() async {
-    final saved = await SettingsService.getModel();
-    _gemini.model =
-        (saved != null && saved.trim().isNotEmpty) ? saved : AppConfig.geminiModel;
+  Future<void> _loadSettings() async {
+    _llm.apiKey = (await SettingsService.getApiKey()) ?? AppConfig.llmApiKey;
+    _llm.baseUrl = (await SettingsService.getBaseUrl()) ?? AppConfig.llmBaseUrl;
+    _llm.model = (await SettingsService.getModel()) ?? AppConfig.llmModel;
+    _llm.visionModel =
+        (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
+    if (mounted) setState(() {});
   }
 
   Future<void> _refreshHistory() async {
@@ -140,7 +144,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
     );
-    await _loadModel();
+    await _loadSettings();
   }
 
   Future<void> _pickFiles() async {
@@ -275,15 +279,15 @@ class _ChatScreenState extends State<ChatScreen> {
               (m.content.trim().isNotEmpty || m.attachments.isNotEmpty))
           .toList();
       final buffer = StringBuffer();
-      await for (final chunk in _gemini.streamReply(history)) {
+      await for (final chunk in _llm.streamReply(history)) {
         buffer.write(chunk);
         if (!mounted) return;
         setState(() => botMsg.content = buffer.toString());
         _scrollToEnd(jump: true);
       }
       if (buffer.isEmpty) {
-        throw GeminiException(
-            "Nébula n'a rien répondu (réponse filtrée ?). Reformule ta question.");
+        throw LlmException(
+            "Nébula n'a rien répondu. Reformule ta question.");
       }
       await _persist(() async {
         final id = _conversationId;
@@ -293,7 +297,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
       setState(() {
         botMsg.content =
-            e is GeminiException ? e.message : 'Erreur inattendue : $e';
+            e is LlmException ? e.message : 'Erreur inattendue : $e';
         botMsg.isError = true;
       });
     } finally {
@@ -431,6 +435,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
               ],
             ),
+            if (_llm.needsKey) ...[
+              const SizedBox(height: 28),
+              NebulaButton(
+                label: 'Ajouter ma clé API',
+                icon: Icons.key_rounded,
+                onPressed: _openSettings,
+              ),
+            ],
           ],
         ),
       ),

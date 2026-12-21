@@ -15,21 +15,33 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final _key = TextEditingController();
+  final _url = TextEditingController();
   final _model = TextEditingController();
+  final _vision = TextEditingController();
+  bool _hideKey = true;
 
   @override
   void initState() {
     super.initState();
-    SettingsService.getModel().then((saved) {
-      if (!mounted) return;
-      _model.text =
-          (saved != null && saved.isNotEmpty) ? saved : AppConfig.geminiModel;
-    });
+    _load();
+  }
+
+  Future<void> _load() async {
+    _key.text = (await SettingsService.getApiKey()) ?? AppConfig.llmApiKey;
+    _url.text = (await SettingsService.getBaseUrl()) ?? AppConfig.llmBaseUrl;
+    _model.text = (await SettingsService.getModel()) ?? AppConfig.llmModel;
+    _vision.text =
+        (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _key.dispose();
+    _url.dispose();
     _model.dispose();
+    _vision.dispose();
     super.dispose();
   }
 
@@ -38,15 +50,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _save() async {
+    await SettingsService.setApiKey(_key.text);
+    await SettingsService.setBaseUrl(_url.text);
     await SettingsService.setModel(_model.text);
-    if (mounted) _toast('Modèle enregistré.');
+    await SettingsService.setVisionModel(_vision.text);
+    if (mounted) _toast('Réglages enregistrés.');
   }
 
   Future<void> _reset() async {
+    await SettingsService.setBaseUrl(null);
     await SettingsService.setModel(null);
-    if (!mounted) return;
-    _model.text = AppConfig.geminiModel;
-    _toast('Modèle par défaut rétabli.');
+    await SettingsService.setVisionModel(null);
+    _url.text = AppConfig.llmBaseUrl;
+    _model.text = AppConfig.llmModel;
+    _vision.text = AppConfig.llmVisionModel;
+    if (mounted) {
+      setState(() {});
+      _toast('Valeurs par défaut rétablies (ta clé est conservée).');
+    }
   }
 
   Future<void> _signOut() async {
@@ -66,30 +87,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             _label('Compte'),
-            _card(
-              Text(email ?? 'Mode local : aucune sauvegarde en ligne.'),
-            ),
+            _card(Text(email ?? 'Mode local : aucune sauvegarde en ligne.')),
             const SizedBox(height: 24),
-            _label('Modèle Gemini'),
+            _label('Clé API'),
             PillTextField(
-              controller: _model,
-              hint: AppConfig.geminiModel,
-              icon: Icons.auto_awesome_outlined,
-              onSubmitted: (_) => _save(),
-            ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                "Par défaut, « ${AppConfig.geminiModel} » suit le dernier modèle Flash. "
-                "Si un modèle n'est plus disponible, Nébula en cherche un autre toute seule.",
-                style: TextStyle(color: NebulaColors.lilacA(0.65), fontSize: 13),
+              controller: _key,
+              hint: 'gsk_…',
+              icon: Icons.key_rounded,
+              obscure: _hideKey,
+              suffix: IconButton(
+                icon: Icon(_hideKey
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined),
+                onPressed: () => setState(() => _hideKey = !_hideKey),
               ),
             ),
+            _note(
+              'Clé gratuite et sans carte bancaire : console.groq.com/keys. '
+              'Elle reste sur ton téléphone.',
+            ),
+            const SizedBox(height: 24),
+            _label('Modèle de texte'),
+            PillTextField(
+              controller: _model,
+              hint: AppConfig.llmModel,
+              icon: Icons.auto_awesome_outlined,
+            ),
             const SizedBox(height: 16),
+            _label("Modèle pour les images"),
+            PillTextField(
+              controller: _vision,
+              hint: AppConfig.llmVisionModel,
+              icon: Icons.image_outlined,
+            ),
+            const SizedBox(height: 16),
+            _label('Serveur (compatible OpenAI)'),
+            PillTextField(
+              controller: _url,
+              hint: AppConfig.llmBaseUrl,
+              icon: Icons.dns_outlined,
+              keyboardType: TextInputType.url,
+              onSubmitted: (_) => _save(),
+            ),
+            _note(
+              "Si un modèle n'existe plus, Nébula en cherche un autre toute seule. "
+              'Tu peux changer de fournisseur (OpenRouter, Cerebras, Mistral…) '
+              'en mettant son serveur, sa clé et un de ses modèles.',
+            ),
+            const SizedBox(height: 20),
             NebulaButton(label: 'Enregistrer', onPressed: _save),
             const SizedBox(height: 10),
-            NebulaButton(label: 'Réinitialiser', outlined: true, onPressed: _reset),
+            NebulaButton(
+                label: 'Valeurs par défaut', outlined: true, onPressed: _reset),
             if (email != null) ...[
               const SizedBox(height: 32),
               NebulaButton(
@@ -102,7 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 32),
             Center(
               child: Text(
-                'Nébula 1.0.0',
+                'Nébula 1.2.0',
                 style: TextStyle(color: NebulaColors.lilacA(0.5)),
               ),
             ),
@@ -121,6 +170,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             fontSize: 12,
             letterSpacing: 1.4,
           ),
+        ),
+      );
+
+  Widget _note(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Text(
+          text,
+          style: TextStyle(color: NebulaColors.lilacA(0.65), fontSize: 13),
         ),
       );
 

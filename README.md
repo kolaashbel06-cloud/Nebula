@@ -21,12 +21,18 @@ Dans Supabase > Authentication > Providers, garde Email activé. Désactive « C
 
 ## Fonctions
 
-- Pièces jointes (📎) : images, PDF, texte/code, audio (10 Mo par fichier, 5 fichiers, 15 Mo au total). Les fichiers sont envoyés à Gemini mais pas sauvegardés dans Supabase, seul leur nom l'est.
+- Pièces jointes (📎) : images et fichiers texte/code (10 Mo par fichier, 5 fichiers, 15 Mo au total). Les fichiers sont envoyés au modèle mais pas sauvegardés dans Supabase, seul leur nom l'est.
 - Dictée vocale (🎤) : la parole est transcrite dans le champ de saisie, en français si disponible.
 
-## Gemini
+## Fournisseur d'IA (gratuit)
 
-La clé et le modèle sont dans `app_config.dart`. Le modèle par défaut est `gemini-flash-latest`, modifiable dans Réglages. Si le modèle est introuvable, Nébula en cherche un autre automatiquement.
+Nébula utilise une API compatible OpenAI. Par défaut : **Groq**, gratuit et sans carte bancaire.
+
+1. Crée une clé sur `console.groq.com/keys` (elle commence par `gsk_`).
+2. Ouvre l'appli > Réglages > Clé API, colle-la et enregistre. Pas besoin de recompiler.
+
+Pour changer de fournisseur (OpenRouter, Cerebras, Mistral…), modifie le serveur, la clé et le modèle dans Réglages.
+Si un modèle n'existe plus, Nébula en cherche un autre automatiquement.
 
 ## Structure après rangement
 
@@ -34,7 +40,7 @@ La clé et le modèle sont dans `app_config.dart`. Le modèle par défaut est `g
 lib/main.dart
 lib/core/        app_config, app_strings, app_theme, validators
 lib/models/      message_model, conversation_model, attachment_model
-lib/services/    gemini_service, auth_service, chat_repository, settings_service
+lib/services/    llm_service, auth_service, chat_repository, settings_service
 lib/screens/     splash, auth_gate, auth, chat, settings
 lib/widgets/     pill_text_field, nebula_button, nebula_background, message_bubble, typing_indicator, history_drawer
 assets/icon/     icon.png

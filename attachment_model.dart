@@ -22,7 +22,6 @@ class Attachment {
     'jpeg': 'image/jpeg',
     'webp': 'image/webp',
     'gif': 'image/gif',
-    'pdf': 'application/pdf',
     'txt': 'text/plain',
     'md': 'text/plain',
     'csv': 'text/plain',
@@ -36,10 +35,6 @@ class Attachment {
     'kt': 'text/plain',
     'c': 'text/plain',
     'cpp': 'text/plain',
-    'mp3': 'audio/mp3',
-    'wav': 'audio/wav',
-    'ogg': 'audio/ogg',
-    'flac': 'audio/flac',
   };
 
   static List<String> get supportedExtensions => _mimes.keys.toList();

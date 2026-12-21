@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+- Passage à une API gratuite compatible OpenAI (Groq par défaut) à la place de Gemini.
+- Clé API, modèles et serveur modifiables dans Réglages, sans recompiler.
+
 ## 1.1.0
 - Bouton pour joindre des fichiers (images, PDF, texte, audio).
 - Bouton micro avec transcription vocale.

@@ -1,0 +1,215 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:nebula/core/app_config.dart';
+import 'package:nebula/models/attachment_model.dart';
+import 'package:nebula/models/message_model.dart';
+
+class LlmException implements Exception {
+  LlmException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Client d'API compatible OpenAI (Groq par défaut, aussi OpenRouter, Cerebras,
+/// Mistral, etc.). Les réponses arrivent en streaming.
+class LlmService {
+  String apiKey = AppConfig.llmApiKey;
+  String baseUrl = AppConfig.llmBaseUrl;
+  String model = AppConfig.llmModel;
+  String visionModel = AppConfig.llmVisionModel;
+
+  bool get needsKey => apiKey.trim().isEmpty;
+
+  String get _root => baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+  static const List<String> _skip = [
+    'whisper', 'guard', 'tts', 'orpheus', 'embed', 'safeguard', 'moderation',
+  ];
+  static const List<String> _preferred = [
+    'llama-3.3-70b-versatile',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+  ];
+
+  Map<String, dynamic> _toMessage(ChatMessage m) {
+    final role = m.isUser ? 'user' : 'assistant';
+    final buffer = StringBuffer(m.content);
+    final images = <Attachment>[];
+    for (final a in m.attachments) {
+      if (a.isImage) {
+        images.add(a);
+        continue;
+      }
+      var text = utf8.decode(a.bytes, allowMalformed: true);
+      if (text.length > 30000) text = '${text.substring(0, 30000)}\n[…tronqué]';
+      buffer
+        ..write('\n\n--- Fichier : ${a.name} ---\n')
+        ..write(text);
+    }
+    final text = buffer.toString().trim();
+    if (images.isEmpty) return {'role': role, 'content': text};
+    return {
+      'role': role,
+      'content': [
+        {'type': 'text', 'text': text.isEmpty ? 'Décris cette image.' : text},
+        for (final a in images)
+          {
+            'type': 'image_url',
+            'image_url': {
+              'url': 'data:${a.mimeType};base64,${base64Encode(a.bytes)}',
+            },
+          },
+      ],
+    };
+  }
+
+  Future<http.StreamedResponse> _send(
+    http.Client client,
+    String key,
+    String modelName,
+    List<ChatMessage> history,
+  ) {
+    final request = http.Request('POST', Uri.parse('$_root/chat/completions'))
+      ..headers.addAll({
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $key',
+      })
+      ..body = jsonEncode({
+        'model': modelName,
+        'stream': true,
+        'temperature': 0.8,
+        'messages': [
+          {'role': 'system', 'content': AppConfig.systemPrompt},
+          for (final m in history) _toMessage(m),
+        ],
+      });
+    return client.send(request).timeout(const Duration(seconds: 30));
+  }
+
+  /// Renvoie la réponse morceau par morceau.
+  Stream<String> streamReply(List<ChatMessage> history) async* {
+    final key = apiKey.trim();
+    if (key.isEmpty) {
+      throw LlmException(
+          'Aucune clé API. Ouvre Réglages et colle ta clé (gratuite sur console.groq.com/keys).');
+    }
+    final hasImage = history.any((m) => m.attachments.any((a) => a.isImage));
+    var useModel = hasImage ? visionModel : model;
+
+    final client = http.Client();
+    try {
+      var res = await _send(client, key, useModel, history);
+
+      // Modèle retiré ou inconnu : on en cherche un autre automatiquement.
+      if (res.statusCode == 404 || res.statusCode == 400) {
+        final body = await res.stream.bytesToString();
+        if (!body.toLowerCase().contains('model')) {
+          throw LlmException(_explain(res.statusCode, body));
+        }
+        final found = await _discover(client, key, vision: hasImage);
+        if (found == null || found == useModel) {
+          throw LlmException(_explain(res.statusCode, body));
+        }
+        useModel = found;
+        if (hasImage) {
+          visionModel = found;
+        } else {
+          model = found;
+        }
+        res = await _send(client, key, useModel, history);
+      }
+
+      if (res.statusCode != 200) {
+        final body = await res.stream.bytesToString();
+        throw LlmException(_explain(res.statusCode, body));
+      }
+
+      await for (final line
+          in res.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (!line.startsWith('data:')) continue;
+        final payload = line.substring(5).trim();
+        if (payload.isEmpty) continue;
+        if (payload == '[DONE]') break;
+        final text = _extract(payload);
+        if (text.isNotEmpty) yield text;
+      }
+    } on LlmException {
+      rethrow;
+    } on TimeoutException {
+      throw LlmException("Le serveur met trop de temps à répondre. Réessaie.");
+    } on http.ClientException catch (e) {
+      throw LlmException('Connexion impossible. Vérifie ton réseau. (${e.message})');
+    } finally {
+      client.close();
+    }
+  }
+
+  String _extract(String payload) {
+    try {
+      final json = jsonDecode(payload) as Map<String, dynamic>;
+      final choices = json['choices'] as List?;
+      if (choices == null || choices.isEmpty) return '';
+      final delta = (choices.first as Map<String, dynamic>)['delta'];
+      final content = delta is Map ? delta['content'] : null;
+      return content is String ? content : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<String?> _discover(http.Client client, String key,
+      {required bool vision}) async {
+    try {
+      final res = await client.get(
+        Uri.parse('$_root/models'),
+        headers: {'Authorization': 'Bearer $key'},
+      ).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return null;
+      final data = (jsonDecode(res.body)['data'] as List?) ?? const [];
+      final ids = data
+          .map((m) => (m as Map<String, dynamic>)['id'].toString())
+          .where((id) => !_skip.any(id.contains))
+          .toList();
+      if (vision) {
+        final v = ids
+            .where((id) => ['scout', 'maverick', 'vision'].any(id.contains))
+            .toList();
+        return v.isEmpty ? null : v.first;
+      }
+      for (final p in _preferred) {
+        if (ids.contains(p)) return p;
+      }
+      return ids.isEmpty ? null : ids.first;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _explain(int code, String body) {
+    var detail = '';
+    try {
+      final json = jsonDecode(body);
+      detail = json['error']?['message']?.toString() ?? '';
+    } catch (_) {}
+    switch (code) {
+      case 401:
+      case 403:
+        return 'Clé API refusée. Vérifie-la dans Réglages. $detail';
+      case 413:
+        return 'Message ou fichier trop volumineux pour le plan gratuit.';
+      case 429:
+        return "Trop de messages d'affilée ou quota gratuit atteint. "
+            'Réessaie dans un moment.';
+      case 500:
+      case 502:
+      case 503:
+        return 'Le serveur est surchargé. Réessaie dans quelques secondes.';
+      default:
+        return 'Erreur du serveur ($code). $detail';
+    }
+  }
+}
