@@ -51,7 +51,14 @@ class GeminiService {
             {
               'role': m.role,
               'parts': [
-                {'text': m.content}
+                if (m.content.trim().isNotEmpty) {'text': m.content},
+                for (final a in m.attachments)
+                  {
+                    'inlineData': {
+                      'mimeType': a.mimeType,
+                      'data': base64Encode(a.bytes),
+                    }
+                  },
               ]
             }
         ],
