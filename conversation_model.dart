@@ -1,0 +1,20 @@
+/// Une conversation sauvegardée dans Supabase.
+class Conversation {
+  const Conversation({
+    required this.id,
+    required this.title,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String title;
+  final DateTime updatedAt;
+
+  factory Conversation.fromMap(Map<String, dynamic> map) => Conversation(
+        id: map['id'].toString(),
+        title: (map['title'] as String?) ?? 'Nouvelle conversation',
+        updatedAt: DateTime.tryParse(map['updated_at']?.toString() ?? '')
+                ?.toLocal() ??
+            DateTime.now(),
+      );
+}
