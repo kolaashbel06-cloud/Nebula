@@ -67,9 +67,18 @@ jobs:
             cp -r /tmp/scaffold/android ./android
           fi
           MANIFEST=android/app/src/main/AndroidManifest.xml
-          # Permission Internet (nécessaire en release pour joindre Gemini et Supabase)
-          if ! grep -q 'android.permission.INTERNET' "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
+          # Permissions : Internet (Gemini, Supabase), micro (dictée vocale), Bluetooth (casque)
+          add_perm() {
+            if ! grep -q "android.permission.$1\"" "$MANIFEST"; then
+              sed -i "s|<application|<uses-permission android:name=\"android.permission.$1\"/>\n    <application|" "$MANIFEST"
+            fi
+          }
+          for p in INTERNET RECORD_AUDIO BLUETOOTH BLUETOOTH_ADMIN BLUETOOTH_CONNECT; do
+            add_perm "$p"
+          done
+          # Nécessaire sur Android 11+ pour trouver le service de reconnaissance vocale
+          if ! grep -q 'android.speech.RecognitionService' "$MANIFEST"; then
+            sed -i 's|<application|<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>\n    </queries>\n    <application|' "$MANIFEST"
           fi
           sed -i 's|android:label="[^"]*"|android:label="Nébula"|' "$MANIFEST"
 
