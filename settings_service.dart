@@ -42,4 +42,10 @@ class SettingsService {
 
   static Future<String?> getFontStyle() => _get(_kFont);
   static Future<void> setFontStyle(String? v) => _set(_kFont, v);
+
+  static Future<String?> getTavilyKey() => _get('tavily_key');
+  static Future<void> setTavilyKey(String? v) => _set('tavily_key', v);
+
+  static Future<bool> getWebSearch() async => (await _get('web_search')) == 'true';
+  static Future<void> setWebSearch(bool v) => _set('web_search', v ? 'true' : 'false');
 }

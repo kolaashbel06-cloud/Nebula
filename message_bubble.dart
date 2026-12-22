@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nebula/core/app_theme.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
+import 'package:nebula/models/search_result_model.dart';
 import 'package:nebula/widgets/typing_indicator.dart';
 
 /// Message de l'utilisateur (bulle) ou de Nébula (texte libre, avec actions).
@@ -28,26 +30,40 @@ class MessageBubble extends StatelessWidget {
     final maxWidth = MediaQuery.of(context).size.width * 0.84;
     return Align(
       alignment: Alignment.centerRight,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 8),
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        decoration: BoxDecoration(
-          color: p.surfaceHigh,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ...message.attachments.map((a) => _attachmentView(a, p)),
-            if (message.content.isNotEmpty)
-              SelectableText(
-                message.content,
-                style: AppFonts.content(context, size: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            margin: EdgeInsets.only(top: 8, bottom: message.pendingSend ? 4 : 8),
+            constraints: BoxConstraints(maxWidth: maxWidth),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(
+              color: p.surfaceHigh,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ...message.attachments.map((a) => _attachmentView(a, p)),
+                if (message.content.isNotEmpty)
+                  SelectableText(
+                    message.content,
+                    style: AppFonts.content(context, size: 16),
+                  ),
+              ],
+            ),
+          ),
+          if (message.pendingSend)
+            Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 6),
+              child: Text(
+                'Envoi…',
+                style: TextStyle(color: p.muted, fontSize: 12.5),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
@@ -62,12 +78,36 @@ class MessageBubble extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (waiting)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: TypingIndicator(),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const TypingIndicator(),
+                if (message.status != null) ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    message.status!,
+                    style: TextStyle(color: p.muted, fontSize: 14),
+                  ),
+                ],
+              ],
+            ),
           )
         else
           ..._blocks(context, p, message.content, fg),
+        if (!waiting && message.sources.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < message.sources.length; i++)
+                  _sourcePill(p, i, message.sources[i]),
+              ],
+            ),
+          ),
         if (canAct)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -108,6 +148,42 @@ class MessageBubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 8),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: body,
+      ),
+    );
+  }
+
+  Widget _sourcePill(AppPalette p, int index, SearchResult r) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+      onTap: () async {
+        try {
+          await launchUrl(Uri.parse(r.url), mode: LaunchMode.externalApplication);
+        } catch (_) {}
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+          border: Border.all(color: p.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${index + 1}',
+                style: TextStyle(color: p.muted, fontSize: 12.5)),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: Text(
+                r.domain.isEmpty ? r.title : r.domain,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

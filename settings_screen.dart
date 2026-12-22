@@ -19,6 +19,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _url = TextEditingController();
   final _model = TextEditingController();
   final _vision = TextEditingController();
+  final _tavily = TextEditingController();
   bool _hideKey = true;
 
   @override
@@ -33,6 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _model.text = (await SettingsService.getModel()) ?? AppConfig.llmModel;
     _vision.text =
         (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
+    _tavily.text = (await SettingsService.getTavilyKey()) ?? '';
     if (mounted) setState(() {});
   }
 
@@ -42,6 +44,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _url.dispose();
     _model.dispose();
     _vision.dispose();
+    _tavily.dispose();
     super.dispose();
   }
 
@@ -54,6 +57,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await SettingsService.setBaseUrl(_url.text);
     await SettingsService.setModel(_model.text);
     await SettingsService.setVisionModel(_vision.text);
+    await SettingsService.setTavilyKey(_tavily.text);
     if (mounted) _toast('Réglages enregistrés.');
   }
 
@@ -111,6 +115,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'Clé gratuite sur openrouter.ai/settings/keys ou console.groq.com/keys. '
               'Elle reste sur ton téléphone.'),
           const SizedBox(height: 24),
+          _label(p, 'Recherche web (Tavily)'),
+          PillTextField(
+            controller: _tavily,
+            hint: 'tvly-…  (optionnel)',
+            icon: Icons.public_rounded,
+          ),
+          _note(p,
+              'Sans clé, la recherche web marche déjà avec un quota gratuit limité. '
+              'Pour plus : clé gratuite (1 000 recherches par mois, sans carte) sur app.tavily.com.'),
+          const SizedBox(height: 24),
           _label(p, 'Modèle de texte'),
           PillTextField(
             controller: _model,
@@ -153,7 +167,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           const SizedBox(height: 32),
           Center(
-            child: Text('Nébula 1.3.0 · by belop',
+            child: Text('Nébula 1.4.0 · by belop',
                 style: TextStyle(color: p.muted.withValues(alpha: 0.7))),
           ),
         ],

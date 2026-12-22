@@ -35,6 +35,21 @@ class LlmService {
     'openai/gpt-oss-20b',
   ];
 
+  String _systemText(String? webContext) {
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final b = StringBuffer(AppConfig.systemPrompt)
+      ..write(' Date du jour : ${now.year}-${two(now.month)}-${two(now.day)}.');
+    if (webContext != null && webContext.trim().isNotEmpty) {
+      b
+        ..write('\n\nRésultats de recherche web :\n')
+        ..write(webContext)
+        ..write('Appuie-toi sur ces résultats pour répondre et cite tes sources '
+            'avec [1], [2]… Si les résultats ne répondent pas à la question, dis-le.');
+    }
+    return b.toString();
+  }
+
   Map<String, dynamic> _toMessage(ChatMessage m) {
     final role = m.isUser ? 'user' : 'assistant';
     final buffer = StringBuffer(m.content);
@@ -72,6 +87,7 @@ class LlmService {
     String key,
     String modelName,
     List<ChatMessage> history,
+    String? webContext,
   ) {
     final request = http.Request('POST', Uri.parse('$_root/chat/completions'))
       ..headers.addAll({
@@ -83,7 +99,7 @@ class LlmService {
         'stream': true,
         'temperature': 0.8,
         'messages': [
-          {'role': 'system', 'content': AppConfig.systemPrompt},
+          {'role': 'system', 'content': _systemText(webContext)},
           for (final m in history) _toMessage(m),
         ],
       });
@@ -91,7 +107,11 @@ class LlmService {
   }
 
   /// Renvoie la réponse morceau par morceau.
-  Stream<String> streamReply(List<ChatMessage> history) async* {
+  Stream<String> streamReply(
+    List<ChatMessage> history, {
+    String? webContext,
+    void Function()? onSent,
+  }) async* {
     final key = apiKey.trim();
     if (key.isEmpty) {
       throw LlmException(
@@ -102,7 +122,7 @@ class LlmService {
 
     final client = http.Client();
     try {
-      var res = await _send(client, key, useModel, history);
+      var res = await _send(client, key, useModel, history, webContext);
 
       // Modèle retiré ou inconnu : on en cherche un autre automatiquement.
       if (res.statusCode == 404 || res.statusCode == 400) {
@@ -120,13 +140,15 @@ class LlmService {
         } else {
           model = found;
         }
-        res = await _send(client, key, useModel, history);
+        res = await _send(client, key, useModel, history, webContext);
       }
 
       if (res.statusCode != 200) {
         final body = await res.stream.bytesToString();
         throw LlmException(_explain(res.statusCode, body));
       }
+
+      onSent?.call();
 
       await for (final line
           in res.stream.transform(utf8.decoder).transform(const LineSplitter())) {

@@ -21,6 +21,7 @@ Dans Supabase > Authentication > Providers, garde Email activé. Désactive « C
 
 ## Fonctions
 
+- Recherche web (+ > Recherche web) avec sources cliquables : fonctionne sans clé grâce à Tavily (quota gratuit), clé gratuite optionnelle dans Réglages.
 - Bouton + : prendre une photo, ajouter des photos ou des fichiers.
 - Choix du modèle depuis le chat, bouton stop, régénérer une réponse, renommer une conversation.
 - Réglages > Apparence : thème clair / sombre / système et style de police.
@@ -42,8 +43,8 @@ Si un modèle n'existe plus, Nébula en cherche un autre automatiquement.
 ```
 lib/main.dart
 lib/core/        app_config, app_strings, app_theme, app_state, validators
-lib/models/      message_model, conversation_model, attachment_model
-lib/services/    llm_service, auth_service, chat_repository, settings_service
+lib/models/      message_model, conversation_model, attachment_model, search_result_model
+lib/services/    llm_service, web_search_service, auth_service, chat_repository, settings_service
 lib/screens/     splash, auth_gate, auth, chat, settings
 lib/widgets/     pill_text_field, nebula_button, nebula_background, message_bubble, typing_indicator, history_drawer, model_picker_sheet
 assets/icon/     icon.png

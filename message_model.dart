@@ -1,4 +1,5 @@
 import 'package:nebula/models/attachment_model.dart';
+import 'package:nebula/models/search_result_model.dart';
 
 /// Un message du chat. `role` vaut "user" ou "model" (convention Gemini).
 class ChatMessage {
@@ -17,6 +18,15 @@ class ChatMessage {
   final DateTime createdAt;
   bool isError;
   final List<Attachment> attachments;
+
+  /// Vrai tant que le message n'est pas parti (affiche « Envoi… »).
+  bool pendingSend = false;
+
+  /// Étape en cours (ex. « Recherche sur le web… »).
+  String? status;
+
+  /// Sources web utilisées pour cette réponse.
+  List<SearchResult> sources = const [];
 
   bool get isUser => role == 'user';
 

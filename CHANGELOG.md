@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+- Recherche web avec sources cliquables (Tavily).
+- À l'envoi, ta bulle monte en haut de l'écran, le bouton devient « stop » tout de suite et « Envoi… » s'affiche sous la bulle jusqu'à son départ.
+
 ## 1.3.0
 - Nouvelle identité visuelle tirée de l'icône (bleu marine et blanc), thème clair, sombre ou système.
 - Police serif par défaut, au choix dans Réglages > Apparence.

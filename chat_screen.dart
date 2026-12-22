@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -9,10 +11,12 @@ import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/conversation_model.dart';
 import 'package:nebula/models/message_model.dart';
+import 'package:nebula/models/search_result_model.dart';
 import 'package:nebula/screens/settings_screen.dart';
 import 'package:nebula/services/chat_repository.dart';
 import 'package:nebula/services/llm_service.dart';
 import 'package:nebula/services/settings_service.dart';
+import 'package:nebula/services/web_search_service.dart';
 import 'package:nebula/widgets/history_drawer.dart';
 import 'package:nebula/widgets/message_bubble.dart';
 import 'package:nebula/widgets/model_picker_sheet.dart';
@@ -29,6 +33,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _llm = LlmService();
+  final _search = WebSearchService();
   final _repo = ChatRepository();
   final _controller = TextEditingController();
   final _scroll = ScrollController();
@@ -42,6 +47,18 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _sending = false;
   bool _stopRequested = false;
   bool _loadingConversation = false;
+  bool _webSearch = false;
+
+  // Message épinglé en haut après l'envoi (comme Claude) + mesures pour l'espace libre
+  ChatMessage? _pinnedUser;
+  ChatMessage? _pinnedBot;
+  final GlobalKey _userKey = GlobalKey();
+  final GlobalKey _botKey = GlobalKey();
+  double _userH = 0;
+  double _botH = 0;
+
+  StreamSubscription<String>? _sub;
+  Completer<void>? _done;
   bool _sttReady = false;
   bool _listening = false;
   String? _sttLocale;
@@ -56,6 +73,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _sub?.cancel();
     _stt.cancel();
     _controller.dispose();
     _scroll.dispose();
@@ -70,6 +88,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _llm.model = (await SettingsService.getModel()) ?? AppConfig.llmModel;
     _llm.visionModel =
         (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
+    _search.tavilyKey = (await SettingsService.getTavilyKey()) ?? '';
+    _webSearch = await SettingsService.getWebSearch();
     if (mounted) setState(() {});
   }
 
@@ -148,6 +168,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _messages.clear();
       _pending.clear();
       _conversationId = null;
+      _pinnedUser = null;
+      _pinnedBot = null;
     });
   }
 
@@ -157,6 +179,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _loadingConversation = true;
       _conversationId = c.id;
       _messages.clear();
+      _pinnedUser = null;
+      _pinnedBot = null;
     });
     try {
       final loaded = await _repo.loadMessages(c.id);
@@ -274,6 +298,8 @@ class _ChatScreenState extends State<ChatScreen> {
             _menuTile(ctx, Icons.photo_camera_outlined, 'Prendre une photo', 'camera'),
             _menuTile(ctx, Icons.image_outlined, 'Ajouter des photos', 'photos'),
             _menuTile(ctx, Icons.attach_file_rounded, 'Ajouter des fichiers', 'files'),
+            _menuTile(ctx, Icons.public_rounded,
+                _webSearch ? 'Désactiver la recherche web' : 'Recherche web', 'web'),
             const SizedBox(height: 8),
           ],
         ),
@@ -286,6 +312,9 @@ class _ChatScreenState extends State<ChatScreen> {
         await _pickFiles(imagesOnly: true);
       case 'files':
         await _pickFiles();
+      case 'web':
+        setState(() => _webSearch = !_webSearch);
+        await SettingsService.setWebSearch(_webSearch);
     }
   }
 
@@ -349,20 +378,69 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ----------------------------------------------------------------- envoi
 
+  void _scrollUserToTop({int tries = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _userKey.currentContext;
+      if (ctx != null) {
+        Scrollable.ensureVisible(
+          ctx,
+          alignment: 0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+        );
+        _scheduleMeasure();
+      } else if (tries < 3 && _scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        _scrollUserToTop(tries: tries + 1);
+      }
+    });
+  }
+
+  void _scheduleMeasure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final uh = _userKey.currentContext?.size?.height ?? _userH;
+      final bh = _botKey.currentContext?.size?.height ?? _botH;
+      if ((uh - _userH).abs() > 0.5 || (bh - _botH).abs() > 0.5) {
+        setState(() {
+          _userH = uh;
+          _botH = bh;
+        });
+      }
+    });
+  }
+
+  void _stop() {
+    _stopRequested = true;
+    _sub?.cancel();
+    final d = _done;
+    if (d != null && !d.isCompleted) d.complete();
+  }
+
   Future<void> _send([String? preset]) async {
     final text = (preset ?? _controller.text).trim();
     final atts = preset == null ? List<Attachment>.of(_pending) : <Attachment>[];
     if ((text.isEmpty && atts.isEmpty) || _sending) return;
-    if (_listening) {
-      await _stt.stop();
-      _listening = false;
-    }
+    final wasListening = _listening;
     _controller.clear();
     _pending.clear();
 
-    final userMsg = ChatMessage.local('user', text, attachments: atts);
-    setState(() => _messages.add(userMsg));
-    _scrollToEnd();
+    final userMsg = ChatMessage.local('user', text, attachments: atts)
+      ..pendingSend = true;
+    // Le bouton passe tout de suite en « stop » et la bulle monte en haut.
+    setState(() {
+      _messages.add(userMsg);
+      _sending = true;
+      _stopRequested = false;
+      _listening = false;
+      _pinnedUser = userMsg;
+      _pinnedBot = null;
+      _userH = 0;
+      _botH = 0;
+    });
+    _scrollUserToTop();
+    if (wasListening) await _stt.stop();
 
     // Sauvegarde du message de l'utilisateur (texte + nom des fichiers)
     final saved = [
@@ -378,49 +456,130 @@ class _ChatScreenState extends State<ChatScreen> {
       if (id != null) await _repo.addMessage(id, 'user', saved);
     });
 
-    await _generate();
+    await _generate(userMsg);
   }
 
   Future<void> _regenerate() async {
     if (_sending || _messages.isEmpty || _messages.last.isUser) return;
+    final idx = _messages.lastIndexWhere((m) => m.isUser);
+    if (idx < 0) return;
+    final lastUser = _messages[idx];
     final removed = _messages.last;
-    setState(() => _messages.removeLast());
+    setState(() {
+      _messages.removeLast();
+      _sending = true;
+      _stopRequested = false;
+      _pinnedUser = lastUser;
+      _pinnedBot = null;
+    });
     if (!removed.isError) {
       await _persist(() async {
         final id = _conversationId;
         if (id != null) await _repo.deleteLastModelMessage(id);
       });
     }
-    await _generate();
+    await _generate(lastUser);
   }
 
-  Future<void> _generate() async {
-    final botMsg = ChatMessage.local('model', '');
-    setState(() {
-      _messages.add(botMsg);
-      _sending = true;
-      _stopRequested = false;
-    });
-    _scrollToEnd();
+  String _queryFor(ChatMessage userMsg) {
+    var q = userMsg.content.trim().replaceAll('\n', ' ');
+    if (q.split(RegExp(r'\s+')).length < 4) {
+      final idx = _messages.indexOf(userMsg);
+      for (var i = idx - 1; i >= 0; i--) {
+        final prev = _messages[i];
+        if (prev.isUser && prev.content.trim().isNotEmpty) {
+          q = '${prev.content.trim()} $q';
+          break;
+        }
+      }
+    }
+    return q.length > 300 ? q.substring(0, 300) : q;
+  }
 
+  void _dropBot(ChatMessage bot) {
+    if (!mounted) return;
+    setState(() {
+      _messages.remove(bot);
+      if (identical(_pinnedBot, bot)) _pinnedBot = null;
+    });
+  }
+
+  Future<void> _generate(ChatMessage userMsg) async {
+    final bot = ChatMessage.local('model', '');
     try {
+      if (_stopRequested) return;
+      setState(() {
+        _messages.add(bot);
+        _pinnedBot = bot;
+      });
+      _scheduleMeasure();
+
+      // Recherche web (si activée)
+      String? webContext;
+      if (_webSearch && userMsg.content.trim().isNotEmpty) {
+        setState(() => bot.status = 'Recherche sur le web…');
+        try {
+          final results = await _search.search(_queryFor(userMsg));
+          if (_stopRequested) {
+            _dropBot(bot);
+            return;
+          }
+          if (results.isNotEmpty) {
+            bot.sources = results;
+            webContext = SearchResult.formatForPrompt(results);
+          } else {
+            _toast('Aucun résultat web, réponse sans recherche.');
+          }
+        } on WebSearchException catch (e) {
+          _toast(e.message);
+        } catch (_) {
+          _toast('Recherche web indisponible, réponse sans internet.');
+        }
+        if (!mounted) return;
+        setState(() => bot.status = null);
+      }
+      if (_stopRequested) {
+        _dropBot(bot);
+        return;
+      }
+
+      // Réponse en streaming (annulable avec le bouton stop)
       final history = _messages
           .where((m) =>
-              m != botMsg &&
+              m != bot &&
               !m.isError &&
               (m.content.trim().isNotEmpty || m.attachments.isNotEmpty))
           .toList();
       final buffer = StringBuffer();
-      await for (final chunk in _llm.streamReply(history)) {
-        buffer.write(chunk);
-        if (!mounted) return;
-        setState(() => botMsg.content = buffer.toString());
-        _scrollToEnd(jump: true);
-        if (_stopRequested) break;
-      }
+      final done = Completer<void>();
+      _done = done;
+      _sub = _llm
+          .streamReply(
+            history,
+            webContext: webContext,
+            onSent: () {
+              if (mounted) setState(() => userMsg.pendingSend = false);
+            },
+          )
+          .listen(
+        (chunk) {
+          buffer.write(chunk);
+          if (!mounted) return;
+          setState(() => bot.content = buffer.toString());
+        },
+        onError: (Object e, StackTrace st) {
+          if (!done.isCompleted) done.completeError(e, st);
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+        cancelOnError: true,
+      );
+      await done.future;
+
       if (buffer.isEmpty) {
         if (_stopRequested) {
-          if (mounted) setState(() => _messages.remove(botMsg));
+          _dropBot(bot);
           return;
         }
         throw LlmException("Nébula n'a rien répondu. Reformule ta question.");
@@ -432,12 +591,16 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        botMsg.content = e is LlmException ? e.message : 'Erreur inattendue : $e';
-        botMsg.isError = true;
+        bot.content = e is LlmException ? e.message : 'Erreur inattendue : $e';
+        bot.isError = true;
+        bot.status = null;
       });
     } finally {
+      _sub = null;
+      _done = null;
       if (mounted) {
         setState(() {
+          userMsg.pendingSend = false;
           _sending = false;
           _stopRequested = false;
         });
@@ -518,19 +681,45 @@ class _ChatScreenState extends State<ChatScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_messages.isEmpty) return _buildWelcome(p);
-    return ListView.builder(
-      controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      itemCount: _messages.length,
-      itemBuilder: (context, i) {
-        final m = _messages[i];
-        final last = i == _messages.length - 1;
-        return MessageBubble(
-          message: m,
-          streaming: _sending && last && !m.isUser,
-          onRegenerate: (!_sending && last && !m.isUser) ? _regenerate : null,
+    return LayoutBuilder(
+      builder: (context, cons) {
+        final spacer = _pinnedUser == null
+            ? 0.0
+            : math.max(0.0, cons.maxHeight - _userH - _botH - 40);
+        return ListView.builder(
+          controller: _scroll,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          itemCount: _messages.length + 1,
+          itemBuilder: (context, i) {
+            if (i == _messages.length) return SizedBox(height: spacer);
+            final m = _messages[i];
+            final last = i == _messages.length - 1;
+            Widget item = MessageBubble(
+              message: m,
+              streaming: _sending && last && !m.isUser,
+              onRegenerate: (!_sending && last && !m.isUser) ? _regenerate : null,
+            );
+            if (identical(m, _pinnedUser)) {
+              item = _measured(_userKey, item);
+            } else if (identical(m, _pinnedBot)) {
+              item = _measured(_botKey, item);
+            }
+            return item;
+          },
         );
       },
+    );
+  }
+
+  Widget _measured(GlobalKey key, Widget child) {
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        _scheduleMeasure();
+        return true;
+      },
+      child: SizeChangedLayoutNotifier(
+        child: KeyedSubtree(key: key, child: child),
+      ),
     );
   }
 
@@ -617,6 +806,35 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Widget _webPill(AppPalette p) {
+    return Container(
+      height: 38,
+      padding: const EdgeInsets.only(left: 12, right: 2),
+      decoration: BoxDecoration(
+        color: p.surfaceHigh,
+        borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.public_rounded, size: 16, color: p.text),
+          const SizedBox(width: 6),
+          const Text('Recherche web', style: TextStyle(fontSize: 13)),
+          IconButton(
+            tooltip: 'Désactiver',
+            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () {
+              setState(() => _webSearch = false);
+              SettingsService.setWebSearch(false);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _pendingPill(AppPalette p, int index) {
     final a = _pending[index];
     final icon = a.isImage ? Icons.image_outlined : Icons.insert_drive_file_outlined;
@@ -665,16 +883,25 @@ class _ChatScreenState extends State<ChatScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_pending.isNotEmpty)
+          if (_pending.isNotEmpty || _webSearch)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: SizedBox(
                 height: 38,
-                child: ListView.separated(
+                child: ListView(
                   scrollDirection: Axis.horizontal,
-                  itemCount: _pending.length,
-                  separatorBuilder: (context, i) => const SizedBox(width: 8),
-                  itemBuilder: (context, i) => _pendingPill(p, i),
+                  children: [
+                    if (_webSearch)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _webPill(p),
+                      ),
+                    for (var i = 0; i < _pending.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _pendingPill(p, i),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -740,7 +967,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       icon: Icons.stop_rounded,
                       filled: true,
                       tooltip: 'Arrêter',
-                      onTap: () => setState(() => _stopRequested = true),
+                      onTap: _stop,
                     );
                   }
                   final canSend =
