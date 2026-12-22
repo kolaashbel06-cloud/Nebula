@@ -80,7 +80,7 @@ jobs:
           done
           # Nécessaire sur Android 11+ pour trouver le service de reconnaissance vocale
           if ! grep -q 'android.speech.RecognitionService' "$MANIFEST"; then
-            sed -i 's|<application|<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>\n    </queries>\n    <application|' "$MANIFEST"
+            sed -i 's|<application|<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>\n    </queries>\n    <application|' "$MANIFEST"
           fi
           sed -i 's|android:label="[^"]*"|android:label="Nébula"|' "$MANIFEST"
 
