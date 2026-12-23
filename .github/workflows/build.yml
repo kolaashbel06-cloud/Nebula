@@ -78,7 +78,7 @@ jobs:
               sed -i "s|<application|<uses-permission android:name=\"android.permission.$1\"/>\n    <application|" "$MANIFEST"
             fi
           }
-          for p in INTERNET RECORD_AUDIO BLUETOOTH BLUETOOTH_ADMIN BLUETOOTH_CONNECT; do
+          for p in INTERNET RECORD_AUDIO BLUETOOTH BLUETOOTH_ADMIN BLUETOOTH_CONNECT FOREGROUND_SERVICE FOREGROUND_SERVICE_DATA_SYNC POST_NOTIFICATIONS WAKE_LOCK; do
             add_perm "$p"
           done
           # Android 11+ : reconnaissance vocale et ouverture des liens https
@@ -86,6 +86,33 @@ jobs:
             sed -i 's|<application|<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>\n    </queries>\n    <application|' "$MANIFEST"
           fi
           sed -i 's|android:label="[^"]*"|android:label="Ulysse"|' "$MANIFEST"
+          # Service au premier plan : garde Ulysse actif pendant qu'il répond
+          if ! grep -q 'KeepAliveService' "$MANIFEST"; then
+            sed -i 's|</application>|    <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync"/>\n    </application>|' "$MANIFEST"
+          fi
+
+      - name: Ajouter le code Android (réponse en arrière-plan)
+        shell: bash
+        run: |
+          # ranger <motif -name> <dossier cible> : déplace les fichiers de la racine
+          ranger() {
+            find . -maxdepth 1 -type f -name "$1" -print0 | while IFS= read -r -d '' f; do
+              mkdir -p "$2"
+              mv "$f" "$2/"
+              echo "  $(basename "$f") -> $2/"
+            done
+          }
+          MAIN=$(find android/app/src/main -name MainActivity.kt | head -1)
+          if [ -z "$MAIN" ]; then echo "ERREUR : MainActivity.kt introuvable"; exit 1; fi
+          KDIR=$(dirname "$MAIN")
+          PKG=$(grep -m1 '^package ' "$MAIN" | awk '{print $2}')
+          ranger "MainActivity.kt"     "$KDIR"
+          ranger "KeepAliveService.kt" "$KDIR"
+          ranger "UlysseNotif.kt"      "$KDIR"
+          ranger "ic_stat_ulysse.xml"  android/app/src/main/res/drawable
+          for f in MainActivity KeepAliveService UlysseNotif; do
+            sed -i "s/^package .*/package $PKG/" "$KDIR/$f.kt"
+          done
 
       # Filet de sécurité : désactive le lint sur les builds release (sans effet sur l'APK).
       # Gère les deux formats de fichier Gradle (Groovy et Kotlin).
