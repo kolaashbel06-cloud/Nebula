@@ -2,85 +2,128 @@ import 'package:flutter/material.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/conversation_model.dart';
-import 'package:nebula/widgets/nebula_button.dart';
 
-/// Menu latéral : nouvelle conversation, historique et réglages.
-class HistoryDrawer extends StatelessWidget {
+/// Menu latéral : navigation, conversations récentes, profil et nouvelle conversation.
+class HistoryDrawer extends StatefulWidget {
   const HistoryDrawer({
     super.key,
     required this.conversations,
     required this.currentId,
     required this.persistent,
+    required this.initial,
     required this.onSelect,
     required this.onNew,
     required this.onDelete,
     required this.onRename,
     required this.onSettings,
+    required this.onConversations,
+    required this.onRetrospective,
   });
 
   final List<Conversation> conversations;
   final String? currentId;
   final bool persistent;
+  final String initial;
   final ValueChanged<Conversation> onSelect;
   final VoidCallback onNew;
   final ValueChanged<Conversation> onDelete;
   final ValueChanged<Conversation> onRename;
   final VoidCallback onSettings;
+  final VoidCallback onConversations;
+  final VoidCallback onRetrospective;
 
-  void _close(BuildContext context) => Navigator.of(context).pop();
+  @override
+  State<HistoryDrawer> createState() => _HistoryDrawerState();
+}
+
+class _HistoryDrawerState extends State<HistoryDrawer> {
+  bool _alphabetical = false;
+
+  void _close() => Navigator.of(context).pop();
+
+  Widget _navRow(AppPalette p, IconData icon, String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: () {
+        _close();
+        onTap();
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 15),
+        child: Row(
+          children: [
+            Icon(icon, size: 26, color: p.text),
+            const SizedBox(width: 18),
+            Text(label, style: const TextStyle(fontSize: 18)),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
+    final w = widget;
+    final recents = List<Conversation>.of(w.conversations);
+    if (_alphabetical) {
+      recents.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    }
     return Drawer(
-      backgroundColor: p.surface,
+      backgroundColor: p.bg,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.horizontal(right: Radius.circular(32)),
-      ),
+      shape: Border(right: BorderSide(color: p.border)),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+              padding: const EdgeInsets.fromLTRB(24, 28, 24, 12),
+              child: Text(
+                'Nébula',
+                style: AppFonts.content(context,
+                    size: 34, weight: FontWeight.w500, height: 1.1),
+              ),
+            ),
+            _navRow(p, Icons.forum_outlined, 'Conversations', w.onConversations),
+            _navRow(p, Icons.insights_rounded, 'Rétrospective', w.onRetrospective),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Divider(color: p.border, height: 1),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 10, 12, 4),
               child: Row(
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.asset('assets/icon/icon.png',
-                        width: 40, height: 40),
+                  Expanded(
+                    child: Text('Récents',
+                        style: TextStyle(color: p.muted, fontSize: 17)),
                   ),
-                  const SizedBox(width: 12),
-                  const Text(
-                    'Nébula',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.6,
-                    ),
+                  PopupMenuButton<bool>(
+                    tooltip: 'Trier',
+                    icon: Icon(Icons.filter_list_rounded, color: p.muted),
+                    onSelected: (v) => setState(() => _alphabetical = v),
+                    itemBuilder: (context) => [
+                      CheckedPopupMenuItem(
+                        value: false,
+                        checked: !_alphabetical,
+                        child: const Text('Plus récentes'),
+                      ),
+                      CheckedPopupMenuItem(
+                        value: true,
+                        checked: _alphabetical,
+                        child: const Text('Ordre alphabétique'),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: NebulaButton(
-                label: AppStrings.newChat,
-                icon: Icons.add_rounded,
-                onPressed: () {
-                  _close(context);
-                  onNew();
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
             Expanded(
-              child: conversations.isEmpty
+              child: recents.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        persistent
+                        w.persistent
                             ? 'Aucune conversation pour le moment.'
                             : AppStrings.localMode,
                         style: TextStyle(color: p.muted),
@@ -88,22 +131,26 @@ class HistoryDrawer extends StatelessWidget {
                     )
                   : ListView.builder(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
-                      itemCount: conversations.length,
+                      itemCount: recents.length,
                       itemBuilder: (context, i) {
-                        final c = conversations[i];
+                        final c = recents[i];
+                        final selected = c.id == w.currentId;
                         return ListTile(
-                          shape: const StadiumBorder(),
-                          selected: c.id == currentId,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16)),
+                          selected: selected,
                           selectedTileColor: p.surfaceHigh,
                           selectedColor: p.text,
+                          leading: Icon(Icons.chat_bubble_outline_rounded,
+                              size: 20, color: p.muted),
                           title: Text(c.title,
                               maxLines: 1, overflow: TextOverflow.ellipsis),
                           trailing: PopupMenuButton<String>(
                             icon: Icon(Icons.more_horiz_rounded, color: p.muted),
                             onSelected: (value) {
-                              _close(context);
-                              if (value == 'rename') onRename(c);
-                              if (value == 'delete') onDelete(c);
+                              _close();
+                              if (value == 'rename') w.onRename(c);
+                              if (value == 'delete') w.onDelete(c);
                             },
                             itemBuilder: (context) => const [
                               PopupMenuItem(value: 'rename', child: Text('Renommer')),
@@ -111,24 +158,70 @@ class HistoryDrawer extends StatelessWidget {
                             ],
                           ),
                           onTap: () {
-                            _close(context);
-                            onSelect(c);
+                            _close();
+                            w.onSelect(c);
                           },
                         );
                       },
                     ),
             ),
-            Divider(height: 1, color: p.border),
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              child: ListTile(
-                shape: const StadiumBorder(),
-                leading: const Icon(Icons.settings_outlined),
-                title: const Text(AppStrings.settings),
-                onTap: () {
-                  _close(context);
-                  onSettings();
-                },
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () {
+                      _close();
+                      w.onSettings();
+                    },
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: p.surfaceHigh,
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Text(
+                        w.initial,
+                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Material(
+                      color: p.accent,
+                      shape: const StadiumBorder(),
+                      child: InkWell(
+                        customBorder: const StadiumBorder(),
+                        onTap: () {
+                          _close();
+                          w.onNew();
+                        },
+                        child: SizedBox(
+                          height: 56,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.add_rounded, color: p.onAccent),
+                              const SizedBox(width: 8),
+                              Text(
+                                AppStrings.newChat,
+                                style: TextStyle(
+                                  color: p.onAccent,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

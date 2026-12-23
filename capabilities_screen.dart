@@ -1,0 +1,152 @@
+import 'package:flutter/material.dart';
+import 'package:nebula/core/app_config.dart';
+import 'package:nebula/services/settings_service.dart';
+import 'package:nebula/widgets/nebula_button.dart';
+import 'package:nebula/widgets/pill_text_field.dart';
+import 'package:nebula/widgets/settings_widgets.dart';
+
+/// Capacités : recherche web, clé API, modèles et serveur.
+class CapabilitiesScreen extends StatefulWidget {
+  const CapabilitiesScreen({super.key});
+
+  @override
+  State<CapabilitiesScreen> createState() => _CapabilitiesScreenState();
+}
+
+class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
+  final _key = TextEditingController();
+  final _url = TextEditingController();
+  final _model = TextEditingController();
+  final _vision = TextEditingController();
+  final _tavily = TextEditingController();
+  bool _hideKey = true;
+  bool _web = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    _key.text = (await SettingsService.getApiKey()) ?? AppConfig.llmApiKey;
+    _url.text = (await SettingsService.getBaseUrl()) ?? AppConfig.llmBaseUrl;
+    _model.text = (await SettingsService.getModel()) ?? AppConfig.llmModel;
+    _vision.text =
+        (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
+    _tavily.text = (await SettingsService.getTavilyKey()) ?? '';
+    _web = await SettingsService.getWebSearch();
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _key.dispose();
+    _url.dispose();
+    _model.dispose();
+    _vision.dispose();
+    _tavily.dispose();
+    super.dispose();
+  }
+
+  void _toast(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _save() async {
+    await SettingsService.setApiKey(_key.text);
+    await SettingsService.setBaseUrl(_url.text);
+    await SettingsService.setModel(_model.text);
+    await SettingsService.setVisionModel(_vision.text);
+    await SettingsService.setTavilyKey(_tavily.text);
+    if (mounted) _toast('Enregistré.');
+  }
+
+  Future<void> _reset() async {
+    await SettingsService.setBaseUrl(null);
+    await SettingsService.setModel(null);
+    await SettingsService.setVisionModel(null);
+    _url.text = AppConfig.llmBaseUrl;
+    _model.text = AppConfig.llmModel;
+    _vision.text = AppConfig.llmVisionModel;
+    if (mounted) {
+      setState(() {});
+      _toast('Valeurs par défaut rétablies (ta clé est conservée).');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsPage(
+      title: 'Capacités',
+      children: [
+        SettingsGroup(children: [
+          SettingsToggleRow(
+            title: 'Recherche web',
+            subtitle: 'Nébula cherche sur internet avant de répondre et cite ses sources.',
+            value: _web,
+            onChanged: (v) async {
+              setState(() => _web = v);
+              await SettingsService.setWebSearch(v);
+            },
+          ),
+        ]),
+        const SettingsLabel('Clé Tavily (optionnel)'),
+        PillTextField(
+          controller: _tavily,
+          hint: 'tvly-…',
+          icon: Icons.public_rounded,
+        ),
+        const SettingsNote(
+          'Sans clé, la recherche web marche déjà avec un quota gratuit limité. '
+          'Pour plus : clé gratuite (1 000 recherches par mois, sans carte) sur app.tavily.com.',
+        ),
+        const SettingsLabel('Clé API du fournisseur d\'IA'),
+        PillTextField(
+          controller: _key,
+          hint: 'sk-or-v1-…  /  gsk_…',
+          icon: Icons.key_rounded,
+          obscure: _hideKey,
+          suffix: IconButton(
+            icon: Icon(_hideKey
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined),
+            onPressed: () => setState(() => _hideKey = !_hideKey),
+          ),
+        ),
+        const SettingsNote(
+          'Clé gratuite sur openrouter.ai/settings/keys ou console.groq.com/keys. '
+          'Elle reste sur ton téléphone.',
+        ),
+        const SettingsLabel('Modèle de texte'),
+        PillTextField(
+          controller: _model,
+          hint: AppConfig.llmModel,
+          icon: Icons.auto_awesome_outlined,
+        ),
+        const SettingsNote('Tu peux aussi le changer depuis le chat, avec le bouton du modèle.'),
+        const SettingsLabel('Modèle pour les images'),
+        PillTextField(
+          controller: _vision,
+          hint: AppConfig.llmVisionModel,
+          icon: Icons.image_outlined,
+        ),
+        const SettingsLabel('Serveur (compatible OpenAI)'),
+        PillTextField(
+          controller: _url,
+          hint: AppConfig.llmBaseUrl,
+          icon: Icons.dns_outlined,
+          keyboardType: TextInputType.url,
+        ),
+        const SettingsNote(
+          "Si un modèle n'existe plus, Nébula en cherche un autre toute seule. "
+          'Pour changer de fournisseur, mets son serveur, sa clé et un de ses modèles.',
+        ),
+        const SizedBox(height: 24),
+        NebulaButton(label: 'Enregistrer', onPressed: _save),
+        const SizedBox(height: 10),
+        NebulaButton(label: 'Valeurs par défaut', outlined: true, onPressed: _reset),
+      ],
+    );
+  }
+}

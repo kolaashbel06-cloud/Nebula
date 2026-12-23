@@ -6,13 +6,17 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:nebula/core/app_config.dart';
+import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/conversation_model.dart';
 import 'package:nebula/models/message_model.dart';
 import 'package:nebula/models/search_result_model.dart';
+import 'package:nebula/screens/conversations_screen.dart';
+import 'package:nebula/screens/retrospective_screen.dart';
 import 'package:nebula/screens/settings_screen.dart';
+import 'package:nebula/services/auth_service.dart';
 import 'package:nebula/services/chat_repository.dart';
 import 'package:nebula/services/llm_service.dart';
 import 'package:nebula/services/settings_service.dart';
@@ -48,6 +52,11 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _stopRequested = false;
   bool _loadingConversation = false;
   bool _webSearch = false;
+  bool _saveHistory = true;
+  bool _autoSend = false;
+  String _sttLang = 'auto';
+  String _initial = 'N';
+  List<LocaleName> _sttLocales = [];
 
   // Message épinglé en haut après l'envoi (comme Claude) + mesures pour l'espace libre
   ChatMessage? _pinnedUser;
@@ -61,7 +70,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Completer<void>? _done;
   bool _sttReady = false;
   bool _listening = false;
-  String? _sttLocale;
   String _textBeforeListening = '';
 
   @override
@@ -83,14 +91,31 @@ class _ChatScreenState extends State<ChatScreen> {
   // ---------------------------------------------------------------- réglages
 
   Future<void> _loadSettings() async {
-    _llm.apiKey = (await SettingsService.getApiKey()) ?? AppConfig.llmApiKey;
-    _llm.baseUrl = (await SettingsService.getBaseUrl()) ?? AppConfig.llmBaseUrl;
-    _llm.model = (await SettingsService.getModel()) ?? AppConfig.llmModel;
-    _llm.visionModel =
-        (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
+    await _llm.loadFromSettings();
     _search.tavilyKey = (await SettingsService.getTavilyKey()) ?? '';
     _webSearch = await SettingsService.getWebSearch();
+    _saveHistory = await SettingsService.getSaveHistory();
+    _autoSend = await SettingsService.getSttAutoSend();
+    _sttLang = await SettingsService.getSttLang();
+    final source = _llm.nickname.trim().isNotEmpty
+        ? _llm.nickname.trim()
+        : (AppConfig.hasSupabase ? AuthService().currentUser?.email ?? '' : '');
+    _initial = source.isEmpty ? 'N' : source.substring(0, 1).toUpperCase();
     if (mounted) setState(() {});
+  }
+
+  Future<void> _openConversations() async {
+    final chosen = await Navigator.of(context).push<Conversation>(
+      MaterialPageRoute<Conversation>(builder: (_) => const ConversationsScreen()),
+    );
+    await _refreshHistory();
+    if (chosen != null) await _openConversation(chosen);
+  }
+
+  void _openRetrospective() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const RetrospectiveScreen()),
+    );
   }
 
   Future<void> _openSettings() async {
@@ -338,7 +363,11 @@ class _ChatScreenState extends State<ChatScreen> {
       _sttReady = await _stt.initialize(
         onStatus: (status) {
           if ((status == 'done' || status == 'notListening') && mounted) {
+            final was = _listening;
             setState(() => _listening = false);
+            if (was && _autoSend && _controller.text.trim().isNotEmpty && !_sending) {
+              _send();
+            }
           }
         },
         onError: (_) {
@@ -349,16 +378,12 @@ class _ChatScreenState extends State<ChatScreen> {
         _toast('Micro indisponible. Autorise le micro dans les réglages du téléphone.');
         return;
       }
-      final locales = await _stt.locales();
-      final fr = locales
-          .where((l) => l.localeId.toLowerCase().startsWith('fr'))
-          .toList();
-      _sttLocale = fr.isNotEmpty ? fr.first.localeId : null;
+      _sttLocales = await _stt.locales();
     }
     _textBeforeListening = _controller.text.trim();
     if (mounted) setState(() => _listening = true);
     await _stt.listen(
-      localeId: _sttLocale,
+      localeId: _pickLocale(),
       listenFor: const Duration(minutes: 2),
       pauseFor: const Duration(seconds: 6),
       listenOptions: SpeechListenOptions(
@@ -374,6 +399,14 @@ class _ChatScreenState extends State<ChatScreen> {
             TextSelection.collapsed(offset: _controller.text.length);
       },
     );
+  }
+
+  String? _pickLocale() {
+    if (_sttLang == 'auto') return null;
+    final match = _sttLocales
+        .where((l) => l.localeId.toLowerCase().startsWith(_sttLang))
+        .toList();
+    return match.isNotEmpty ? match.first.localeId : null;
   }
 
   // ----------------------------------------------------------------- envoi
@@ -439,6 +472,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _userH = 0;
       _botH = 0;
     });
+    AppState.haptic();
     _scrollUserToTop();
     if (wasListening) await _stt.stop();
 
@@ -448,6 +482,7 @@ class _ChatScreenState extends State<ChatScreen> {
       for (final a in atts) '📎 ${a.name}',
     ].join('\n');
     await _persist(() async {
+      if (!_saveHistory) return;
       if (_repo.enabled && _conversationId == null) {
         final c = await _repo.createConversation(_titleFrom(saved));
         _conversationId = c.id;
@@ -584,9 +619,12 @@ class _ChatScreenState extends State<ChatScreen> {
         }
         throw LlmException("Nébula n'a rien répondu. Reformule ta question.");
       }
+      AppState.haptic();
       await _persist(() async {
         final id = _conversationId;
-        if (id != null) await _repo.addMessage(id, 'model', buffer.toString());
+        if (_saveHistory && id != null) {
+          await _repo.addMessage(id, 'model', buffer.toString());
+        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -619,6 +657,9 @@ class _ChatScreenState extends State<ChatScreen> {
         conversations: _conversations,
         currentId: _conversationId,
         persistent: _repo.enabled,
+        initial: _initial,
+        onConversations: _openConversations,
+        onRetrospective: _openRetrospective,
         onSelect: _openConversation,
         onNew: _newChat,
         onDelete: _deleteConversation,

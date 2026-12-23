@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Réglages stockés sur l'appareil. Une valeur vide remet la valeur par défaut.
@@ -48,4 +51,41 @@ class SettingsService {
 
   static Future<bool> getWebSearch() async => (await _get('web_search')) == 'true';
   static Future<void> setWebSearch(bool v) => _set('web_search', v ? 'true' : 'false');
+
+  static Future<bool> _getBool(String key, bool fallback) async {
+    final v = await _get(key);
+    return v == null ? fallback : v == 'true';
+  }
+
+  static Future<void> _setBool(String key, bool v) => _set(key, v ? 'true' : 'false');
+
+  // Personnalisation
+  static Future<String?> getNickname() => _get('nickname');
+  static Future<void> setNickname(String? v) => _set('nickname', v);
+  static Future<String?> getInstructions() => _get('instructions');
+  static Future<void> setInstructions(String? v) => _set('instructions', v);
+
+  // Application
+  static Future<bool> getHaptics() => _getBool('haptics', true);
+  static Future<void> setHaptics(bool v) => _setBool('haptics', v);
+
+  // Confidentialité
+  static Future<bool> getSaveHistory() => _getBool('save_history', true);
+  static Future<void> setSaveHistory(bool v) => _setBool('save_history', v);
+
+  // Verrouillage par code
+  static String hashPin(String pin) =>
+      sha256.convert(utf8.encode('nebula:$pin')).toString();
+  static Future<String?> getPinHash() => _get('pin_hash');
+  static Future<void> setPinHash(String? v) => _set('pin_hash', v);
+
+  // Voix et dictée
+  static Future<String> getSttLang() async => (await _get('stt_lang')) ?? 'auto';
+  static Future<void> setSttLang(String v) => _set('stt_lang', v);
+  static Future<bool> getSttAutoSend() => _getBool('stt_autosend', false);
+  static Future<void> setSttAutoSend(bool v) => _setBool('stt_autosend', v);
+
+  // Rétrospective (texte généré, gardé par mois)
+  static Future<String?> getRetro(String monthKey) => _get('retro_$monthKey');
+  static Future<void> setRetro(String monthKey, String? v) => _set('retro_$monthKey', v);
 }

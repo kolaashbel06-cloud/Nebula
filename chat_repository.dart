@@ -73,4 +73,10 @@ class ChatRepository {
     if (rows.isEmpty) return;
     await _db.from('messages').delete().eq('id', rows.first['id']);
   }
+
+  Future<void> deleteAllConversations() async {
+    if (!enabled) return;
+    final uid = _db.auth.currentUser!.id;
+    await _db.from('conversations').delete().eq('user_id', uid);
+  }
 }

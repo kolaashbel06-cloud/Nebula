@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+- Nébula répond que Belop l'a créée quand on lui demande son créateur.
+
+## 1.5.0
+- Nouveau menu latéral : Conversations avec recherche, Rétrospective, récents triables, profil et bouton Nouvelle conversation.
+- Paramètres en sous-pages, inspirés de l'app Claude.
+- Rétrospective mensuelle : résumé écrit par l'IA et statistiques.
+- Personnalisation (prénom, instructions), retour haptique, verrouillage par code, dictée (langue, envoi automatique), historique désactivable.
+
 ## 1.4.0
 - Recherche web avec sources cliquables (Tavily).
 - À l'envoi, ta bulle monte en haut de l'écran, le bouton devient « stop » tout de suite et « Envoi… » s'affiche sous la bulle jusqu'à son départ.

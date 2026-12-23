@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/screens/auth_gate.dart';
+import 'package:nebula/screens/lock_gate.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -19,7 +20,7 @@ class _SplashScreenState extends State<SplashScreen> {
       Navigator.of(context).pushReplacement(
         PageRouteBuilder<void>(
           transitionDuration: const Duration(milliseconds: 450),
-          pageBuilder: (context, animation, secondary) => const AuthGate(),
+          pageBuilder: (context, animation, secondary) => const LockGate(child: AuthGate()),
           transitionsBuilder: (context, animation, secondary, child) =>
               FadeTransition(opacity: animation, child: child),
         ),

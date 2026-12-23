@@ -21,6 +21,8 @@ Dans Supabase > Authentication > Providers, garde Email activé. Désactive « C
 
 ## Fonctions
 
+- Menu façon Claude : Conversations (avec recherche), Rétrospective du mois, récents triables, profil et nouvelle conversation.
+- Paramètres en sous-pages : Compte, Apparence, Votre Nébula (prénom, instructions), Capacités, Confidentialité, Application (retour haptique, verrouillage par code), Voix et dictée.
 - Recherche web (+ > Recherche web) avec sources cliquables : fonctionne sans clé grâce à Tavily (quota gratuit), clé gratuite optionnelle dans Réglages.
 - Bouton + : prendre une photo, ajouter des photos ou des fichiers.
 - Choix du modèle depuis le chat, bouton stop, régénérer une réponse, renommer une conversation.
@@ -45,8 +47,8 @@ lib/main.dart
 lib/core/        app_config, app_strings, app_theme, app_state, validators
 lib/models/      message_model, conversation_model, attachment_model, search_result_model
 lib/services/    llm_service, web_search_service, auth_service, chat_repository, settings_service
-lib/screens/     splash, auth_gate, auth, chat, settings
-lib/widgets/     pill_text_field, nebula_button, nebula_background, message_bubble, typing_indicator, history_drawer, model_picker_sheet
+lib/screens/     splash, lock_gate, lock, auth_gate, auth, chat, conversations, retrospective, settings et ses sous-pages
+lib/widgets/     settings_widgets, pill_text_field, nebula_button, nebula_background, message_bubble, typing_indicator, history_drawer, model_picker_sheet
 assets/icon/     icon.png
 supabase/        supabase_schema.sql
 test/            widget_test.dart

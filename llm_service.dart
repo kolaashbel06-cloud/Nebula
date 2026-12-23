@@ -3,8 +3,10 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:nebula/core/app_config.dart';
+import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
+import 'package:nebula/services/settings_service.dart';
 
 class LlmException implements Exception {
   LlmException(this.message);
@@ -21,8 +23,33 @@ class LlmService {
   String baseUrl = AppConfig.llmBaseUrl;
   String model = AppConfig.llmModel;
   String visionModel = AppConfig.llmVisionModel;
+  String nickname = '';
+  String instructions = '';
 
   bool get needsKey => apiKey.trim().isEmpty;
+
+  /// Charge la clé, le serveur, les modèles et la personnalisation enregistrés.
+  Future<void> loadFromSettings() async {
+    apiKey = (await SettingsService.getApiKey()) ?? AppConfig.llmApiKey;
+    baseUrl = (await SettingsService.getBaseUrl()) ?? AppConfig.llmBaseUrl;
+    model = (await SettingsService.getModel()) ?? AppConfig.llmModel;
+    visionModel =
+        (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
+    nickname = (await SettingsService.getNickname()) ?? '';
+    instructions = (await SettingsService.getInstructions()) ?? '';
+  }
+
+  /// Réponse complète (sans streaming), avec une consigne système dédiée.
+  Future<String> complete(String prompt, {required String system}) async {
+    final b = StringBuffer();
+    await for (final c in streamReply(
+      [ChatMessage.local('user', prompt)],
+      systemOverride: system,
+    )) {
+      b.write(c);
+    }
+    return b.toString().trim();
+  }
 
   String get _root => baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
 
@@ -39,7 +66,16 @@ class LlmService {
     final now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
     final b = StringBuffer(AppConfig.systemPrompt)
+      ..write(' ${AppStrings.identity}')
       ..write(' Date du jour : ${now.year}-${two(now.month)}-${two(now.day)}.');
+    if (nickname.trim().isNotEmpty) {
+      b.write(" L'utilisateur s'appelle ${nickname.trim()}.");
+    }
+    if (instructions.trim().isNotEmpty) {
+      b
+        ..write("\n\nInstructions de l'utilisateur :\n")
+        ..write(instructions.trim());
+    }
     if (webContext != null && webContext.trim().isNotEmpty) {
       b
         ..write('\n\nRésultats de recherche web :\n')
@@ -88,6 +124,7 @@ class LlmService {
     String modelName,
     List<ChatMessage> history,
     String? webContext,
+    String? systemOverride,
   ) {
     final request = http.Request('POST', Uri.parse('$_root/chat/completions'))
       ..headers.addAll({
@@ -99,7 +136,7 @@ class LlmService {
         'stream': true,
         'temperature': 0.8,
         'messages': [
-          {'role': 'system', 'content': _systemText(webContext)},
+          {'role': 'system', 'content': systemOverride ?? _systemText(webContext)},
           for (final m in history) _toMessage(m),
         ],
       });
@@ -110,6 +147,7 @@ class LlmService {
   Stream<String> streamReply(
     List<ChatMessage> history, {
     String? webContext,
+    String? systemOverride,
     void Function()? onSent,
   }) async* {
     final key = apiKey.trim();
@@ -122,7 +160,7 @@ class LlmService {
 
     final client = http.Client();
     try {
-      var res = await _send(client, key, useModel, history, webContext);
+      var res = await _send(client, key, useModel, history, webContext, systemOverride);
 
       // Modèle retiré ou inconnu : on en cherche un autre automatiquement.
       if (res.statusCode == 404 || res.statusCode == 400) {
@@ -140,7 +178,7 @@ class LlmService {
         } else {
           model = found;
         }
-        res = await _send(client, key, useModel, history, webContext);
+        res = await _send(client, key, useModel, history, webContext, systemOverride);
       }
 
       if (res.statusCode != 200) {
