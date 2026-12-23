@@ -12,9 +12,7 @@ jobs:
       - name: Récupérer le dépôt
         uses: actions/checkout@v4
 
-      # ✅ CORRECTIF 1 : JDK 21 au lieu de JDK 17
-      # Le bug "NoSuchMethodError: List.removeLast()" vient du lint AGP
-      # qui utilise une méthode Java 21 alors que le build tournait en Java 17.
+      # JDK 21 : évite le bug "NoSuchMethodError: List.removeLast()" du lint Android.
       - name: Installer Java 21
         uses: actions/setup-java@v4
         with:
@@ -50,12 +48,14 @@ jobs:
           ranger "chat_repository.dart"   lib/services
           ranger "*_screen.dart"          lib/screens
           ranger "auth_gate.dart"         lib/screens
+          ranger "lock_gate.dart"         lib/screens
           ranger "pill_text_field.dart"   lib/widgets
           ranger "nebula_button.dart"     lib/widgets
           ranger "nebula_background.dart" lib/widgets
           ranger "message_bubble.dart"    lib/widgets
           ranger "typing_indicator.dart"  lib/widgets
           ranger "history_drawer.dart"    lib/widgets
+          ranger "settings_widgets.dart"  lib/widgets
           ranger "model_picker_sheet.dart" lib/widgets
           ranger "icon.png"               assets/icon
           ranger "supabase_schema.sql"    supabase
@@ -72,7 +72,7 @@ jobs:
             cp -r /tmp/scaffold/android ./android
           fi
           MANIFEST=android/app/src/main/AndroidManifest.xml
-          # Permissions : Internet (Gemini, Supabase), micro (dictée vocale), Bluetooth (casque)
+          # Permissions : Internet, micro (dictée vocale), Bluetooth (casque)
           add_perm() {
             if ! grep -q "android.permission.$1\"" "$MANIFEST"; then
               sed -i "s|<application|<uses-permission android:name=\"android.permission.$1\"/>\n    <application|" "$MANIFEST"
@@ -81,46 +81,35 @@ jobs:
           for p in INTERNET RECORD_AUDIO BLUETOOTH BLUETOOTH_ADMIN BLUETOOTH_CONNECT; do
             add_perm "$p"
           done
-          # Nécessaire sur Android 11+ pour trouver le service de reconnaissance vocale
+          # Android 11+ : reconnaissance vocale et ouverture des liens https
           if ! grep -q 'android.speech.RecognitionService' "$MANIFEST"; then
             sed -i 's|<application|<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>\n    </queries>\n    <application|' "$MANIFEST"
           fi
           sed -i 's|android:label="[^"]*"|android:label="Nébula"|' "$MANIFEST"
 
-      # ✅ CORRECTIF 2 : filet de sécurité – désactive lint sur les builds release
-      # Empêche le build de casser si un autre plugin déclenche un bug lint similaire.
-      # Le build release reste inchangé (pas d'impact sur l'APK produit).
+      # Filet de sécurité : désactive le lint sur les builds release (sans effet sur l'APK).
+      # Gère les deux formats de fichier Gradle (Groovy et Kotlin).
       - name: Désactiver le lint Android (release)
         shell: bash
         run: |
-          BUILD_GRADLE=android/app/build.gradle
-          if [ ! -f "$BUILD_GRADLE" ]; then
-            echo "⚠️  $BUILD_GRADLE introuvable, étape ignorée"
-            exit 0
-          fi
-          if grep -q "checkReleaseBuilds" "$BUILD_GRADLE"; then
-            echo "✅ Lint déjà désactivé, rien à faire"
-            exit 0
-          fi
-          python3 << 'EOF'
-          path = 'android/app/build.gradle'
-          with open(path) as f:
-              content = f.read()
-          content += """
-
-          // Correctif CI : désactive l'analyse lint sur les builds release
-          // Contourne le bug AGP/Java : NoSuchMethodError: List.removeLast()
-          android {
-              lint {
-                  checkReleaseBuilds false
-                  abortOnError false
-              }
-          }
-          """
-          with open(path, 'w') as f:
-              f.write(content)
-          print("✅ Lint désactivé pour les builds release")
-          EOF
+          done_any=false
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            if [ ! -f "$f" ]; then continue; fi
+            if grep -q "checkReleaseBuilds" "$f"; then
+              echo "Lint déjà désactivé dans $f"
+              done_any=true
+              continue
+            fi
+            case "$f" in
+              *.kts)
+                printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> "$f" ;;
+              *)
+                printf '\nandroid {\n    lint {\n        checkReleaseBuilds false\n        abortOnError false\n    }\n}\n' >> "$f" ;;
+            esac
+            echo "Lint désactivé dans $f"
+            done_any=true
+          done
+          if [ "$done_any" = false ]; then echo "Aucun fichier build.gradle trouvé, étape ignorée"; fi
 
       - name: Installer les dépendances
         run: flutter pub get
