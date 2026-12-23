@@ -105,4 +105,8 @@ class SettingsService {
 
   static Future<void> setLocalMemories(List<String> items) =>
       _set('local_memories', items.isEmpty ? null : jsonEncode(items));
+
+  // Réponse en arrière-plan
+  static Future<bool> getBackground() => _getBool('background', true);
+  static Future<void> setBackground(bool v) => _setBool('background', v);
 }

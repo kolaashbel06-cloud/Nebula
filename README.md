@@ -21,6 +21,7 @@ Dans Supabase > Authentication > Providers, garde Email activé. Désactive « C
 
 ## Fonctions
 
+- Réponse en arrière-plan : si tu quittes l'appli pendant qu'Ulysse écrit, un service Android (notification discrète « Ulysse écrit sa réponse… ») garde l'appli active, puis une notification t'annonce la réponse. Fichiers Android : MainActivity.kt, KeepAliveService.kt, UlysseNotif.kt, ic_stat_ulysse.xml (rangés par le workflow). Limite : si tu fermes l'appli en la balayant dans les applis récentes, la réponse s'arrête (il faudrait alors un serveur + FCM).
 - Mémoire à long terme : Ulysse retient ce que tu lui confies (ou ce que tu lui demandes avec « souviens-toi que… ») et s'en sert dans toutes les conversations. Gérable dans Paramètres > Mémoire.
 - Menu façon Claude : Conversations (avec recherche), Rétrospective du mois, récents triables, profil et nouvelle conversation.
 - Paramètres en sous-pages : Compte, Apparence, Votre Ulysse (prénom, instructions), Capacités, Confidentialité, Application (retour haptique, verrouillage par code), Voix et dictée.

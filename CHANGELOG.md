@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0
+- Ulysse continue d'écrire sa réponse quand tu quittes l'appli (service au premier plan) et envoie une notification quand elle est prête.
+- Si la connexion tombe pendant que tu es parti, la requête est relancée à ton retour.
+- Réglage Application > Continuer en arrière-plan.
+
 ## 1.6.0
 - L'application s'appelle désormais Ulysse.
 - Mémoire à long terme : Ulysse retient les infos durables d'une conversation à l'autre (Paramètres > Mémoire).

@@ -17,6 +17,7 @@ import 'package:nebula/screens/conversations_screen.dart';
 import 'package:nebula/screens/retrospective_screen.dart';
 import 'package:nebula/screens/settings_screen.dart';
 import 'package:nebula/services/auth_service.dart';
+import 'package:nebula/services/background_service.dart';
 import 'package:nebula/services/chat_repository.dart';
 import 'package:nebula/services/llm_service.dart';
 import 'package:nebula/services/memory_service.dart';
@@ -36,7 +37,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _llm = LlmService();
   final _search = WebSearchService();
   final _memory = MemoryService();
@@ -56,6 +57,10 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _webSearch = false;
   bool _saveHistory = true;
   bool _memoryOn = true;
+  bool _background = true;
+  bool _askedNotif = false;
+  bool _retryOnResume = false;
+  AppLifecycleState _lifecycle = AppLifecycleState.resumed;
   bool _showJump = false;
   double _lastSpacer = 0;
   bool _autoSend = false;
@@ -80,6 +85,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     _loadSettings();
     _refreshHistory();
@@ -87,6 +93,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     _stt.cancel();
     _controller.dispose();
@@ -99,6 +106,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _loadSettings() async {
     await _llm.loadFromSettings();
     _memoryOn = _llm.memoryEnabled;
+    _background = await SettingsService.getBackground();
     _search.tavilyKey = (await SettingsService.getTavilyKey()) ?? '';
     _webSearch = await SettingsService.getWebSearch();
     _saveHistory = await SettingsService.getSaveHistory();
@@ -109,6 +117,25 @@ class _ChatScreenState extends State<ChatScreen> {
         : (AppConfig.hasSupabase ? AuthService().currentUser?.email ?? '' : '');
     _initial = source.isEmpty ? 'N' : source.substring(0, 1).toUpperCase();
     if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycle = state;
+    if (state == AppLifecycleState.resumed && _retryOnResume) {
+      _retryOnResume = false;
+      if (!_sending &&
+          _messages.isNotEmpty &&
+          !_messages.last.isUser &&
+          _messages.last.isError) {
+        _regenerate();
+      }
+    }
+  }
+
+  String _preview(String s) {
+    final t = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length > 140 ? '${t.substring(0, 140)}…' : t;
   }
 
   Future<int> _saveFacts(List<String> facts) async {
@@ -600,6 +627,13 @@ class _ChatScreenState extends State<ChatScreen> {
     final bot = ChatMessage.local('model', '');
     try {
       if (_stopRequested) return;
+      if (_background) {
+        if (!_askedNotif) {
+          _askedNotif = true;
+          await BackgroundService.requestPermission();
+        }
+        BackgroundService.start();
+      }
       setState(() {
         _messages.add(bot);
         _pinnedBot = bot;
@@ -678,6 +712,10 @@ class _ChatScreenState extends State<ChatScreen> {
         throw LlmException("Ulysse n'a rien répondu. Reformule ta question.");
       }
       AppState.haptic();
+      if (_background && _lifecycle != AppLifecycleState.resumed) {
+        BackgroundService.notify(
+            '${AppStrings.appName} a répondu', _preview(shown));
+      }
       if (mounted) setState(() => bot.content = shown);
       await _persist(() async {
         final id = _conversationId;
@@ -695,6 +733,12 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
     } catch (e) {
+      if (_background && _lifecycle != AppLifecycleState.resumed) {
+        _retryOnResume = true;
+        BackgroundService.notify(
+            "${AppStrings.appName} n'a pas pu répondre",
+            'Touche pour revenir et réessayer.');
+      }
       if (!mounted) return;
       setState(() {
         bot.content = e is LlmException ? e.message : 'Erreur inattendue : $e';
@@ -702,6 +746,7 @@ class _ChatScreenState extends State<ChatScreen> {
         bot.status = null;
       });
     } finally {
+      if (_background) BackgroundService.stop();
       _sub = null;
       _done = null;
       if (mounted) {

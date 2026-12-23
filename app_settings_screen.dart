@@ -15,6 +15,7 @@ class AppSettingsScreen extends StatefulWidget {
 
 class _AppSettingsScreenState extends State<AppSettingsScreen> {
   bool _locked = false;
+  bool _bg = true;
 
   @override
   void initState() {
@@ -24,7 +25,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
 
   Future<void> _refresh() async {
     final pin = await SettingsService.getPinHash();
-    if (mounted) setState(() => _locked = pin != null);
+    final bg = await SettingsService.getBackground();
+    if (mounted) {
+      setState(() {
+        _locked = pin != null;
+        _bg = bg;
+      });
+    }
   }
 
   Future<List<String>?> _askPins({required bool confirm}) {
@@ -122,6 +129,16 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
               value: on,
               onChanged: (v) => AppState.setHaptics(v),
             ),
+          ),
+          SettingsToggleRow(
+            title: 'Continuer en arrière-plan',
+            subtitle:
+                "Ulysse termine sa réponse même si tu quittes l'appli, et te prévient par notification.",
+            value: _bg,
+            onChanged: (v) async {
+              setState(() => _bg = v);
+              await SettingsService.setBackground(v);
+            },
           ),
           SettingsToggleRow(
             title: "Verrouillage de l'application",

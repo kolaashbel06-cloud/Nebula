@@ -209,8 +209,14 @@ class LlmService {
 
       onSent?.call();
 
-      await for (final line
-          in res.stream.transform(utf8.decoder).transform(const LineSplitter())) {
+      final lines = res.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .timeout(const Duration(seconds: 60), onTimeout: (sink) {
+        sink.addError(TimeoutException('inactif'));
+        sink.close();
+      });
+      await for (final line in lines) {
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
         if (payload.isEmpty) continue;
