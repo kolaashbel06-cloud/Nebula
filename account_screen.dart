@@ -31,7 +31,7 @@ class AccountScreen extends StatelessWidget {
             icon: Icons.mail_outline_rounded,
             title: email ?? 'Mode local',
             subtitle: email != null
-                ? 'Compte Nébula'
+                ? 'Compte Ulysse'
                 : 'Aucune sauvegarde en ligne : tes conversations restent sur ce téléphone, le temps de la session.',
           ),
         ]),

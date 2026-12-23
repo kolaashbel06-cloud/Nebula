@@ -126,7 +126,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
           SettingsToggleRow(
             title: "Verrouillage de l'application",
             subtitle:
-                "Protège tes conversations avec un code à entrer pour ouvrir Nébula, "
+                "Protège tes conversations avec un code à entrer pour ouvrir Ulysse, "
                 "et après 1 minute en arrière-plan.",
             value: _locked,
             onChanged: _toggleLock,

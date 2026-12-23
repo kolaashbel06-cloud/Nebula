@@ -25,6 +25,9 @@ class ChatMessage {
   /// Étape en cours (ex. « Recherche sur le web… »).
   String? status;
 
+  /// Ex. « Mémoire mise à jour » quand un souvenir a été ajouté.
+  String? memoryNote;
+
   /// Sources web utilisées pour cette réponse.
   List<SearchResult> sources = const [];
 

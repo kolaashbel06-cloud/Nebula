@@ -7,7 +7,7 @@ import 'package:nebula/models/message_model.dart';
 import 'package:nebula/models/search_result_model.dart';
 import 'package:nebula/widgets/typing_indicator.dart';
 
-/// Message de l'utilisateur (bulle) ou de Nébula (texte libre, avec actions).
+/// Message de l'utilisateur (bulle) ou de Ulysse (texte libre, avec actions).
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
@@ -106,6 +106,28 @@ class MessageBubble extends StatelessWidget {
                 for (var i = 0; i < message.sources.length; i++)
                   _sourcePill(p, i, message.sources[i]),
               ],
+            ),
+          ),
+        if (message.memoryNote != null && !waiting)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.psychology_outlined, size: 16, color: p.muted),
+                const SizedBox(width: 6),
+                Text(message.memoryNote!,
+                    style: TextStyle(color: p.muted, fontSize: 12.5)),
+              ],
+            ),
+          ),
+        if (message.isError && onRegenerate != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: TextButton.icon(
+              onPressed: onRegenerate,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Réessayer'),
             ),
           ),
         if (canAct)

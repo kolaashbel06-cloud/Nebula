@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:nebula/core/app_config.dart';
 import 'package:nebula/core/app_state.dart';
+import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/screens/splash_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -32,7 +33,7 @@ class NebulaApp extends StatelessWidget {
           valueListenable: AppState.fontStyle,
           builder: (context, font, _) {
             return MaterialApp(
-              title: AppConfig.appName,
+              title: AppStrings.appName,
               debugShowCheckedModeBanner: false,
               theme: AppTheme.build(Brightness.light, font),
               darkTheme: AppTheme.build(Brightness.dark, font),

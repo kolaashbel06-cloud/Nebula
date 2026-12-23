@@ -79,7 +79,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 28, 24, 12),
               child: Text(
-                'Nébula',
+                'Ulysse',
                 style: AppFonts.content(context,
                     size: 34, weight: FontWeight.w500, height: 1.1),
               ),

@@ -71,10 +71,10 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
             borderRadius: BorderRadius.circular(24),
           ),
           child: Text(
-            'Tes conversations sont enregistrées dans ton compte Nébula, protégées '
+            'Tes conversations sont enregistrées dans ton compte Ulysse, protégées '
             'par ta connexion : seul ton compte peut les lire. Pour générer une '
             'réponse, ton message est envoyé au fournisseur d\'IA que tu as choisi '
-            '(OpenRouter par défaut), et à Tavily si la recherche web est activée.',
+            '(OpenRouter par défaut), et à Tavily si la recherche web est activée. Ta mémoire (ce qu\'Ulysse a retenu de toi) accompagne tes messages.',
             style: TextStyle(color: p.text, fontSize: 15.5, height: 1.45),
           ),
         ),

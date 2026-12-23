@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:nebula/core/app_theme.dart';
 
-/// Trois points qui pulsent pendant que Nébula réfléchit.
+/// Trois points qui pulsent pendant que Ulysse réfléchit.
 class TypingIndicator extends StatefulWidget {
   const TypingIndicator({super.key});
 

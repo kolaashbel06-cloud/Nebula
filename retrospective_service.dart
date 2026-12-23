@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// Statistiques d'un mois d'utilisation de Nébula.
+/// Statistiques d'un mois d'utilisation de Ulysse.
 class RetroData {
   const RetroData({
     required this.start,

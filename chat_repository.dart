@@ -60,7 +60,7 @@ class ChatRepository {
     await _db.from('conversations').update({'title': title}).eq('id', id);
   }
 
-  /// Supprime la dernière réponse de Nébula (utilisé par « Régénérer »).
+  /// Supprime la dernière réponse de Ulysse (utilisé par « Régénérer »).
   Future<void> deleteLastModelMessage(String conversationId) async {
     if (!enabled) return;
     final rows = await _db

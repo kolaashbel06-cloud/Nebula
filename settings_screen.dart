@@ -5,6 +5,7 @@ import 'package:nebula/screens/account_screen.dart';
 import 'package:nebula/screens/app_settings_screen.dart';
 import 'package:nebula/screens/appearance_screen.dart';
 import 'package:nebula/screens/capabilities_screen.dart';
+import 'package:nebula/screens/memory_screen.dart';
 import 'package:nebula/screens/personalization_screen.dart';
 import 'package:nebula/screens/privacy_screen.dart';
 import 'package:nebula/screens/voice_screen.dart';
@@ -83,8 +84,13 @@ class SettingsScreen extends StatelessWidget {
           ),
           SettingsRow(
             icon: Icons.tune_rounded,
-            title: 'Votre Nébula',
+            title: 'Votre Ulysse',
             onTap: () => _open(context, const PersonalizationScreen()),
+          ),
+          SettingsRow(
+            icon: Icons.psychology_outlined,
+            title: 'Mémoire',
+            onTap: () => _open(context, const MemoryScreen()),
           ),
           SettingsRow(
             icon: Icons.auto_awesome_outlined,
@@ -123,7 +129,7 @@ class SettingsScreen extends StatelessWidget {
         ],
         const SizedBox(height: 28),
         Center(
-          child: Text('Nébula 1.5.0 · by belop',
+          child: Text('Ulysse 1.6.0 · by belop',
               style: TextStyle(color: p.muted.withValues(alpha: 0.7))),
         ),
       ],

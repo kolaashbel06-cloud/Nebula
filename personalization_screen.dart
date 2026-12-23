@@ -4,7 +4,7 @@ import 'package:nebula/widgets/nebula_button.dart';
 import 'package:nebula/widgets/pill_text_field.dart';
 import 'package:nebula/widgets/settings_widgets.dart';
 
-/// « Votre Nébula » : prénom et instructions personnalisées.
+/// « Votre Ulysse » : prénom et instructions personnalisées.
 class PersonalizationScreen extends StatefulWidget {
   const PersonalizationScreen({super.key});
 
@@ -46,7 +46,7 @@ class _PersonalizationScreenState extends State<PersonalizationScreen> {
   @override
   Widget build(BuildContext context) {
     return SettingsPage(
-      title: 'Votre Nébula',
+      title: 'Votre Ulysse',
       children: [
         const SettingsLabel('Comment dois-je t\'appeler ?'),
         PillTextField(
@@ -63,7 +63,7 @@ class _PersonalizationScreenState extends State<PersonalizationScreen> {
         ),
         const SettingsNote(
           'Ces informations sont envoyées au modèle avec chacun de tes messages, '
-          'pour que Nébula te réponde à ta façon.',
+          'pour que Ulysse te réponde à ta façon.',
         ),
         const SizedBox(height: 24),
         NebulaButton(label: 'Enregistrer', onPressed: _save),

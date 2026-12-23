@@ -88,4 +88,21 @@ class SettingsService {
   // Rétrospective (texte généré, gardé par mois)
   static Future<String?> getRetro(String monthKey) => _get('retro_$monthKey');
   static Future<void> setRetro(String monthKey, String? v) => _set('retro_$monthKey', v);
+
+  // Mémoire
+  static Future<bool> getMemoryEnabled() => _getBool('memory_enabled', true);
+  static Future<void> setMemoryEnabled(bool v) => _setBool('memory_enabled', v);
+
+  static Future<List<String>> getLocalMemories() async {
+    final raw = await _get('local_memories');
+    if (raw == null) return [];
+    try {
+      return (jsonDecode(raw) as List).map((e) => e.toString()).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> setLocalMemories(List<String> items) =>
+      _set('local_memories', items.isEmpty ? null : jsonEncode(items));
 }

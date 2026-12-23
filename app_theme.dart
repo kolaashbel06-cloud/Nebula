@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Palette de Nébula, tirée de l'icône : bleu marine + blanc.
+/// Palette de Ulysse, tirée de l'icône : bleu marine + blanc.
 @immutable
 class AppPalette extends ThemeExtension<AppPalette> {
   const AppPalette({

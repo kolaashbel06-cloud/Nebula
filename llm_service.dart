@@ -6,6 +6,7 @@ import 'package:nebula/core/app_config.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
+import 'package:nebula/services/memory_service.dart';
 import 'package:nebula/services/settings_service.dart';
 
 class LlmException implements Exception {
@@ -25,6 +26,8 @@ class LlmService {
   String visionModel = AppConfig.llmVisionModel;
   String nickname = '';
   String instructions = '';
+  String memory = '';
+  bool memoryEnabled = true;
 
   bool get needsKey => apiKey.trim().isEmpty;
 
@@ -37,6 +40,13 @@ class LlmService {
         (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
     nickname = (await SettingsService.getNickname()) ?? '';
     instructions = (await SettingsService.getInstructions()) ?? '';
+    memoryEnabled = await SettingsService.getMemoryEnabled();
+    memory = '';
+    if (memoryEnabled) {
+      try {
+        memory = await MemoryService().promptBlock();
+      } catch (_) {}
+    }
   }
 
   /// Réponse complète (sans streaming), avec une consigne système dédiée.
@@ -65,7 +75,7 @@ class LlmService {
   String _systemText(String? webContext) {
     final now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
-    final b = StringBuffer(AppConfig.systemPrompt)
+    final b = StringBuffer(AppStrings.systemPrompt)
       ..write(' ${AppStrings.identity}')
       ..write(' Date du jour : ${now.year}-${two(now.month)}-${two(now.day)}.');
     if (nickname.trim().isNotEmpty) {
@@ -75,6 +85,17 @@ class LlmService {
       b
         ..write("\n\nInstructions de l'utilisateur :\n")
         ..write(instructions.trim());
+    }
+    if (memoryEnabled) {
+      if (memory.trim().isNotEmpty) {
+        b
+          ..write("\n\nMémoire : ce que tu sais déjà de l'utilisateur grâce à vos "
+              "conversations passées (utilise-la naturellement, sans la réciter) :\n")
+          ..write(memory);
+      }
+      b
+        ..write('\n\n')
+        ..write(AppStrings.memoryInstruction);
     }
     if (webContext != null && webContext.trim().isNotEmpty) {
       b

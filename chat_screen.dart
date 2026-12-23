@@ -19,6 +19,7 @@ import 'package:nebula/screens/settings_screen.dart';
 import 'package:nebula/services/auth_service.dart';
 import 'package:nebula/services/chat_repository.dart';
 import 'package:nebula/services/llm_service.dart';
+import 'package:nebula/services/memory_service.dart';
 import 'package:nebula/services/settings_service.dart';
 import 'package:nebula/services/web_search_service.dart';
 import 'package:nebula/widgets/history_drawer.dart';
@@ -38,6 +39,7 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _llm = LlmService();
   final _search = WebSearchService();
+  final _memory = MemoryService();
   final _repo = ChatRepository();
   final _controller = TextEditingController();
   final _scroll = ScrollController();
@@ -53,6 +55,9 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _loadingConversation = false;
   bool _webSearch = false;
   bool _saveHistory = true;
+  bool _memoryOn = true;
+  bool _showJump = false;
+  double _lastSpacer = 0;
   bool _autoSend = false;
   String _sttLang = 'auto';
   String _initial = 'N';
@@ -75,6 +80,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _loadSettings();
     _refreshHistory();
   }
@@ -92,6 +98,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _loadSettings() async {
     await _llm.loadFromSettings();
+    _memoryOn = _llm.memoryEnabled;
     _search.tavilyKey = (await SettingsService.getTavilyKey()) ?? '';
     _webSearch = await SettingsService.getWebSearch();
     _saveHistory = await SettingsService.getSaveHistory();
@@ -102,6 +109,49 @@ class _ChatScreenState extends State<ChatScreen> {
         : (AppConfig.hasSupabase ? AuthService().currentUser?.email ?? '' : '');
     _initial = source.isEmpty ? 'N' : source.substring(0, 1).toUpperCase();
     if (mounted) setState(() {});
+  }
+
+  Future<int> _saveFacts(List<String> facts) async {
+    try {
+      final n = await _memory.addAll(facts);
+      if (n > 0) _llm.memory = await _memory.promptBlock();
+      return n;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final far = _scroll.position.maxScrollExtent -
+            _scroll.position.pixels -
+            _lastSpacer >
+        240;
+    if (far != _showJump) setState(() => _showJump = far);
+  }
+
+  void _jumpToEnd() {
+    if (!_scroll.hasClients) return;
+    final target = math.max(0.0, _scroll.position.maxScrollExtent - _lastSpacer);
+    _scroll.animateTo(target,
+        duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+  }
+
+  Widget _jumpButton(AppPalette p) {
+    return Material(
+      color: p.surfaceHigh,
+      elevation: 2,
+      shape: CircleBorder(side: BorderSide(color: p.border)),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: _jumpToEnd,
+        child: SizedBox(
+          width: 42,
+          height: 42,
+          child: Icon(Icons.arrow_downward_rounded, size: 20, color: p.text),
+        ),
+      ),
+    );
   }
 
   Future<void> _openConversations() async {
@@ -491,6 +541,13 @@ class _ChatScreenState extends State<ChatScreen> {
       if (id != null) await _repo.addMessage(id, 'user', saved);
     });
 
+    if (_memoryOn) {
+      final req = MemoryTags.explicitRequest(text);
+      if (req != null) {
+        await _saveFacts(["L'utilisateur a demandé de retenir : $req"]);
+      }
+    }
+
     await _generate(userMsg);
   }
 
@@ -600,7 +657,7 @@ class _ChatScreenState extends State<ChatScreen> {
         (chunk) {
           buffer.write(chunk);
           if (!mounted) return;
-          setState(() => bot.content = buffer.toString());
+          setState(() => bot.content = MemoryTags.clean(buffer.toString()));
         },
         onError: (Object e, StackTrace st) {
           if (!done.isCompleted) done.completeError(e, st);
@@ -612,20 +669,31 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       await done.future;
 
-      if (buffer.isEmpty) {
+      final shown = MemoryTags.clean(buffer.toString());
+      if (shown.trim().isEmpty) {
         if (_stopRequested) {
           _dropBot(bot);
           return;
         }
-        throw LlmException("Nébula n'a rien répondu. Reformule ta question.");
+        throw LlmException("Ulysse n'a rien répondu. Reformule ta question.");
       }
       AppState.haptic();
+      if (mounted) setState(() => bot.content = shown);
       await _persist(() async {
         final id = _conversationId;
         if (_saveHistory && id != null) {
-          await _repo.addMessage(id, 'model', buffer.toString());
+          await _repo.addMessage(id, 'model', shown);
         }
       });
+      if (_memoryOn) {
+        final facts = MemoryTags.extract(buffer.toString());
+        if (facts.isNotEmpty) {
+          final n = await _saveFacts(facts);
+          if (n > 0 && mounted) {
+            setState(() => bot.memoryNote = 'Mémoire mise à jour');
+          }
+        }
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -667,6 +735,18 @@ class _ChatScreenState extends State<ChatScreen> {
         onSettings: _openSettings,
       ),
       appBar: AppBar(
+        leadingWidth: 70,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 16),
+          child: Builder(
+            builder: (ctx) => _barCircle(
+              p,
+              icon: Icons.menu_rounded,
+              tooltip: 'Menu',
+              onTap: () => Scaffold.of(ctx).openDrawer(),
+            ),
+          ),
+        ),
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -679,7 +759,7 @@ class _ChatScreenState extends State<ChatScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Nébula', style: TextStyle(height: 1.1)),
+                const Text('Ulysse', style: TextStyle(height: 1.1)),
                 Padding(
                   padding: const EdgeInsets.only(left: 34),
                   child: Text(
@@ -698,10 +778,14 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: AppStrings.newChat,
-            icon: const Icon(Icons.add_comment_outlined),
-            onPressed: _sending ? null : _newChat,
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: _barCircle(
+              p,
+              icon: Icons.add_rounded,
+              tooltip: AppStrings.newChat,
+              onTap: _sending ? null : _newChat,
+            ),
           ),
         ],
       ),
@@ -709,7 +793,20 @@ class _ChatScreenState extends State<ChatScreen> {
         top: false,
         child: Column(
           children: [
-            Expanded(child: _buildBody(p)),
+            Expanded(
+              child: Stack(
+                children: [
+                  _buildBody(p),
+                  if (_showJump && _messages.isNotEmpty)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 12,
+                      child: Center(child: _jumpButton(p)),
+                    ),
+                ],
+              ),
+            ),
             _buildComposer(p),
           ],
         ),
@@ -727,8 +824,10 @@ class _ChatScreenState extends State<ChatScreen> {
         final spacer = _pinnedUser == null
             ? 0.0
             : math.max(0.0, cons.maxHeight - _userH - _botH - 40);
+        _lastSpacer = spacer;
         return ListView.builder(
           controller: _scroll,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           itemCount: _messages.length + 1,
           itemBuilder: (context, i) {
@@ -823,6 +922,7 @@ class _ChatScreenState extends State<ChatScreen> {
     required VoidCallback? onTap,
     bool filled = false,
     String? tooltip,
+    double size = 40,
   }) {
     return Opacity(
       opacity: onTap == null ? 0.35 : 1,
@@ -837,13 +937,24 @@ class _ChatScreenState extends State<ChatScreen> {
             customBorder: const CircleBorder(),
             onTap: onTap,
             child: SizedBox(
-              width: 40,
-              height: 40,
+              width: size,
+              height: size,
               child: Icon(icon, size: 20, color: filled ? p.onAccent : p.text),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _barCircle(
+    AppPalette p, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onTap,
+  }) {
+    return Center(
+      child: _circle(p, icon: icon, tooltip: tooltip, onTap: onTap, size: 42),
     );
   }
 

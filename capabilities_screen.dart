@@ -83,7 +83,7 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
         SettingsGroup(children: [
           SettingsToggleRow(
             title: 'Recherche web',
-            subtitle: 'Nébula cherche sur internet avant de répondre et cite ses sources.',
+            subtitle: 'Ulysse cherche sur internet avant de répondre et cite ses sources.',
             value: _web,
             onChanged: (v) async {
               setState(() => _web = v);
@@ -139,7 +139,7 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
           keyboardType: TextInputType.url,
         ),
         const SettingsNote(
-          "Si un modèle n'existe plus, Nébula en cherche un autre toute seule. "
+          "Si un modèle n'existe plus, Ulysse en cherche un autre toute seule. "
           'Pour changer de fournisseur, mets son serveur, sa clé et un de ses modèles.',
         ),
         const SizedBox(height: 24),

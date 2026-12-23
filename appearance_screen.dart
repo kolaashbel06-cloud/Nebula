@@ -127,7 +127,7 @@ class AppearanceScreen extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
               child: Text(
-                'Nébula écrit avec la police que tu choisis.',
+                'Ulysse écrit avec la police que tu choisis.',
                 style: AppFonts.content(context, size: 16, color: p.muted),
               ),
             ),

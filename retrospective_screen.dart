@@ -60,7 +60,7 @@ class _RetrospectiveScreenState extends State<RetrospectiveScreen> {
     if (!AppConfig.hasSupabase) {
       setState(() {
         _loading = false;
-        _error = 'La rétrospective a besoin de ton compte Nébula pour lire ton historique.';
+        _error = 'La rétrospective a besoin de ton compte Ulysse pour lire ton historique.';
       });
       return;
     }
@@ -110,7 +110,7 @@ class _RetrospectiveScreenState extends State<RetrospectiveScreen> {
           'Sujets des conversations :\n$titles';
       final text = await llm.complete(
         prompt,
-        system: "Tu écris la rétrospective mensuelle d'un utilisateur de l'appli Nébula, "
+        system: "Tu écris la rétrospective mensuelle d'un utilisateur de l'appli Ulysse, "
             'en français, sur un ton chaleureux, en le tutoyant. Écris d\'abord un titre '
             'poétique d\'une seule ligne, puis une ligne vide, puis un paragraphe de 4 à 6 '
             'phrases. Appuie-toi UNIQUEMENT sur les données fournies et n\'invente rien. '
@@ -224,7 +224,7 @@ class _RetrospectiveScreenState extends State<RetrospectiveScreen> {
                 const SizedBox(
                     width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 12),
-                Text('Nébula écrit ton résumé…', style: TextStyle(color: p.muted)),
+                Text('Ulysse écrit ton résumé…', style: TextStyle(color: p.muted)),
               ],
             ),
           )
@@ -245,13 +245,13 @@ class _RetrospectiveScreenState extends State<RetrospectiveScreen> {
         ],
         const SizedBox(height: 16),
         Text(
-          'À partir de tes conversations Nébula (${_range(d)}).',
+          'À partir de tes conversations Ulysse (${_range(d)}).',
           style: TextStyle(color: p.muted, fontSize: 13.5, height: 1.4),
         ),
         const SizedBox(height: 24),
         Divider(color: p.border),
         const SizedBox(height: 20),
-        const Text('Ton temps avec Nébula',
+        const Text('Ton temps avec Ulysse',
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
         const SizedBox(height: 18),
         Row(

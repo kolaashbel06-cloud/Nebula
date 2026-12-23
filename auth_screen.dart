@@ -112,7 +112,7 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                     const SizedBox(height: 20),
                     const Text(
-                      'Nébula',
+                      'Ulysse',
                       style: TextStyle(
                         fontSize: 30,
                         fontWeight: FontWeight.w300,

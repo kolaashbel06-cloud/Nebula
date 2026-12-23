@@ -1,7 +1,13 @@
 # Changelog
 
+## 1.6.0
+- L'application s'appelle désormais Ulysse.
+- Mémoire à long terme : Ulysse retient les infos durables d'une conversation à l'autre (Paramètres > Mémoire).
+- Ulysse ne se présente plus à chaque « salut ».
+- Boutons du menu et de nouvelle conversation ronds, bouton pour redescendre en bas, bouton Réessayer en cas d'erreur.
+
 ## 1.5.1
-- Nébula répond que Belop l'a créée quand on lui demande son créateur.
+- Ulysse répond que Belop l'a créé quand on lui demande son créateur.
 
 ## 1.5.0
 - Nouveau menu latéral : Conversations avec recherche, Rétrospective, récents triables, profil et bouton Nouvelle conversation.
@@ -29,6 +35,6 @@
 - Mention « by belop » sous le titre.
 
 ## 1.0.0
-- Première version de Nébula : chat avec Gemini (réponses en streaming).
+- Première version de Ulysse : chat avec Gemini (réponses en streaming).
 - Authentification et historique des conversations via Supabase.
 - Interface sombre indigo et lilas, champs de saisie en pilules.

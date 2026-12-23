@@ -56,7 +56,7 @@ class _LockScreenState extends State<LockScreen> {
                   ),
                   const SizedBox(height: 22),
                   const Text(
-                    'Nébula est verrouillée',
+                    'Ulysse est verrouillé',
                     style: TextStyle(fontSize: 22, fontWeight: FontWeight.w500),
                   ),
                   const SizedBox(height: 22),
