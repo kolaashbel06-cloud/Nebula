@@ -1,4 +1,4 @@
-name: Build Nébula APK
+name: Build Ulysse APK
 
 on:
   push:
@@ -85,7 +85,7 @@ jobs:
           if ! grep -q 'android.speech.RecognitionService' "$MANIFEST"; then
             sed -i 's|<application|<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>\n    </queries>\n    <application|' "$MANIFEST"
           fi
-          sed -i 's|android:label="[^"]*"|android:label="Nébula"|' "$MANIFEST"
+          sed -i 's|android:label="[^"]*"|android:label="Ulysse"|' "$MANIFEST"
 
       # Filet de sécurité : désactive le lint sur les builds release (sans effet sur l'APK).
       # Gère les deux formats de fichier Gradle (Groovy et Kotlin).
@@ -127,10 +127,10 @@ jobs:
           if [ -n "$SUPABASE_URL" ]; then ARGS="$ARGS --dart-define=SUPABASE_URL=$SUPABASE_URL"; fi
           if [ -n "$SUPABASE_ANON_KEY" ]; then ARGS="$ARGS --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"; fi
           flutter build apk --release $ARGS
-          cp build/app/outputs/flutter-apk/app-release.apk Nebula.apk
+          cp build/app/outputs/flutter-apk/app-release.apk Ulysse.apk
 
       - name: Publier l'APK
         uses: actions/upload-artifact@v4
         with:
-          name: Nebula-apk
-          path: Nebula.apk
+          name: Ulysse-apk
+          path: Ulysse.apk
