@@ -1,29 +1,123 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_theme.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
 import 'package:nebula/models/search_result_model.dart';
+import 'package:nebula/screens/image_viewer_screen.dart';
+import 'package:nebula/services/background_service.dart';
+import 'package:nebula/widgets/attachment_tile.dart';
+import 'package:nebula/widgets/code_block.dart';
 import 'package:nebula/widgets/typing_indicator.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-/// Message de l'utilisateur (bulle) ou de Ulysse (texte libre, avec actions).
+/// Message de l'utilisateur (bulle) ou d'Ulysse (texte libre, code, images, actions).
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
     required this.message,
     this.streaming = false,
     this.onRegenerate,
+    this.onEdit,
   });
 
   final ChatMessage message;
   final bool streaming;
   final VoidCallback? onRegenerate;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
     return message.isUser ? _user(context, p) : _assistant(context, p);
+  }
+
+  // ------------------------------------------------------------ utilisateur
+
+  String _two(int n) => n.toString().padLeft(2, '0');
+
+  String _stamp(DateTime d) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    final diff = today.difference(day).inDays;
+    final hm = '${_two(d.hour)}:${_two(d.minute)}';
+    if (diff == 0) return "Aujourd'hui, $hm";
+    if (diff == 1) return 'Hier, $hm';
+    return '${_two(d.day)}/${_two(d.month)}/${d.year}, $hm';
+  }
+
+  PopupMenuItem<String> _item(String value, IconData icon, String label) {
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: [
+          Icon(icon, size: 22),
+          const SizedBox(width: 16),
+          Text(label, style: const TextStyle(fontSize: 16)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showUserMenu(BuildContext context, AppPalette p, Offset pos) async {
+    AppState.haptic();
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(pos.dx, pos.dy, 0, 0),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        PopupMenuItem<String>(
+          enabled: false,
+          child: Text(
+            _stamp(message.createdAt),
+            style: TextStyle(color: p.muted, fontSize: 14),
+          ),
+        ),
+        _item('copy', Icons.copy_rounded, 'Copier'),
+        _item('select', Icons.text_snippet_outlined, 'Sélectionner le texte'),
+        if (onEdit != null) _item('edit', Icons.edit_outlined, 'Modifier le message'),
+        _item('share', Icons.share_outlined, 'Partager le prompt'),
+      ],
+    );
+    if (choice == null || !context.mounted) return;
+    switch (choice) {
+      case 'copy':
+        Clipboard.setData(ClipboardData(text: message.content));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Copié'), duration: Duration(seconds: 1)),
+        );
+      case 'select':
+        showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (ctx) => SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.7,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: SelectableText(
+                    message.content,
+                    style: AppFonts.content(ctx, size: 17),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      case 'edit':
+        onEdit?.call();
+      case 'share':
+        BackgroundService.share(message.content);
+    }
   }
 
   Widget _user(BuildContext context, AppPalette p) {
@@ -34,42 +128,64 @@ class MessageBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            margin: EdgeInsets.only(top: 8, bottom: message.pendingSend ? 4 : 8),
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            decoration: BoxDecoration(
-              color: p.surfaceHigh,
-              borderRadius: BorderRadius.circular(22),
+          if (message.attachments.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 8, bottom: 6),
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final a in message.attachments)
+                    AttachmentTile(
+                      attachment: a,
+                      size: 120,
+                      onTap: a.isImage
+                          ? () => Navigator.of(context).push(MaterialPageRoute<void>(
+                                builder: (_) => ImageViewerScreen(attachment: a),
+                                fullscreenDialog: true,
+                              ))
+                          : null,
+                    ),
+                ],
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ...message.attachments.map((a) => _attachmentView(a, p)),
-                if (message.content.isNotEmpty)
-                  SelectableText(
-                    message.content,
-                    style: AppFonts.content(context, size: 16),
-                  ),
-              ],
+          if (message.content.isNotEmpty)
+            GestureDetector(
+              onLongPressStart: (d) => _showUserMenu(context, p, d.globalPosition),
+              child: Container(
+                margin: EdgeInsets.only(
+                  top: message.attachments.isEmpty ? 8 : 0,
+                  bottom: message.pendingSend ? 4 : 8,
+                ),
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                decoration: BoxDecoration(
+                  color: p.surfaceHigh,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Text(
+                  message.content,
+                  style: AppFonts.content(context, size: 16),
+                ),
+              ),
             ),
-          ),
           if (message.pendingSend)
             Padding(
               padding: const EdgeInsets.only(right: 8, bottom: 6),
-              child: Text(
-                'Envoi…',
-                style: TextStyle(color: p.muted, fontSize: 12.5),
-              ),
+              child: Text('Envoi…', style: TextStyle(color: p.muted, fontSize: 12.5)),
             ),
         ],
       ),
     );
   }
 
+  // -------------------------------------------------------------- assistant
+
   Widget _assistant(BuildContext context, AppPalette p) {
-    final waiting = message.content.isEmpty;
+    final hasImages = message.attachments.any((a) => a.isImage);
+    final waiting = message.content.isEmpty && !hasImages;
     final fg = message.isError ? p.danger : p.text;
     final canAct = !waiting && !message.isError && !streaming;
 
@@ -86,16 +202,16 @@ class MessageBubble extends StatelessWidget {
                 const TypingIndicator(),
                 if (message.status != null) ...[
                   const SizedBox(width: 10),
-                  Text(
-                    message.status!,
-                    style: TextStyle(color: p.muted, fontSize: 14),
-                  ),
+                  Text(message.status!, style: TextStyle(color: p.muted, fontSize: 14)),
                 ],
               ],
             ),
           )
-        else
-          ..._blocks(context, p, message.content, fg),
+        else ...[
+          for (final a in message.attachments)
+            if (a.isImage) _generatedImage(context, p, a),
+          if (message.content.isNotEmpty) ..._blocks(context, p, message.content, fg),
+        ],
         if (!waiting && message.sources.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -135,15 +251,14 @@ class MessageBubble extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: Row(
               children: [
-                _action(p, Icons.copy_rounded, 'Copier', () {
-                  Clipboard.setData(ClipboardData(text: message.content));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Copié'),
-                      duration: Duration(seconds: 1),
-                    ),
-                  );
-                }),
+                if (message.content.isNotEmpty)
+                  _action(p, Icons.copy_rounded, 'Copier', () {
+                    Clipboard.setData(ClipboardData(text: message.content));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text('Copié'), duration: Duration(seconds: 1)),
+                    );
+                  }),
                 if (onRegenerate != null)
                   _action(p, Icons.refresh_rounded, 'Régénérer', onRegenerate!),
               ],
@@ -174,6 +289,28 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  Widget _generatedImage(BuildContext context, AppPalette p, Attachment a) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: GestureDetector(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => ImageViewerScreen(attachment: a),
+              fullscreenDialog: true,
+            )),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: Image.memory(a.bytes, fit: BoxFit.fitWidth, width: double.infinity),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _sourcePill(AppPalette p, int index, SearchResult r) {
     return InkWell(
       borderRadius: BorderRadius.circular(AppTheme.pillRadius),
@@ -192,8 +329,7 @@ class MessageBubble extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('${index + 1}',
-                style: TextStyle(color: p.muted, fontSize: 12.5)),
+            Text('${index + 1}', style: TextStyle(color: p.muted, fontSize: 12.5)),
             const SizedBox(width: 6),
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 160),
@@ -220,47 +356,6 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _attachmentView(Attachment a, AppPalette p) {
-    Widget pill() => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-            border: Border.all(color: p.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.insert_drive_file_outlined, size: 16, color: p.muted),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  a.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: p.text, fontSize: 13),
-                ),
-              ),
-            ],
-          ),
-        );
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: a.isImage
-          ? ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: Image.memory(
-                a.bytes,
-                height: 150,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stack) => pill(),
-              ),
-            )
-          : pill(),
-    );
-  }
-
   static final RegExp _langLine = RegExp(r'^[a-zA-Z0-9+#_-]{0,15}$');
 
   List<Widget> _blocks(BuildContext context, AppPalette p, String text, Color fg) {
@@ -269,30 +364,13 @@ class MessageBubble extends StatelessWidget {
     for (var i = 0; i < parts.length; i++) {
       var part = parts[i];
       if (i.isOdd) {
+        var lang = '';
         final nl = part.indexOf('\n');
         if (nl != -1 && _langLine.hasMatch(part.substring(0, nl).trim())) {
+          lang = part.substring(0, nl).trim();
           part = part.substring(nl + 1);
         }
-        widgets.add(
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.symmetric(vertical: 6),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: p.surfaceHigh,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: SelectableText(
-              part.trimRight(),
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 13,
-                height: 1.4,
-                color: p.text,
-              ),
-            ),
-          ),
-        );
+        widgets.add(CodeBlock(code: part.trimRight(), language: lang));
       } else if (part.trim().isNotEmpty) {
         widgets.add(
           SelectableText.rich(

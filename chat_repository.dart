@@ -36,18 +36,33 @@ class ChatRepository {
     return rows.map<ChatMessage>((r) => ChatMessage.fromMap(r)).toList();
   }
 
-  Future<void> addMessage(
+  Future<DateTime?> addMessage(
       String conversationId, String role, String content) async {
-    if (!enabled) return;
-    await _db.from('messages').insert({
-      'conversation_id': conversationId,
-      'role': role,
-      'content': content,
-    });
+    if (!enabled) return null;
+    final row = await _db
+        .from('messages')
+        .insert({
+          'conversation_id': conversationId,
+          'role': role,
+          'content': content,
+        })
+        .select('created_at')
+        .single();
     await _db
         .from('conversations')
         .update({'updated_at': DateTime.now().toUtc().toIso8601String()}).eq(
             'id', conversationId);
+    return DateTime.tryParse(row['created_at'].toString())?.toLocal();
+  }
+
+  /// Supprime ce message et tous ceux qui suivent (utilisé pour « Modifier »).
+  Future<void> deleteFrom(String conversationId, DateTime from) async {
+    if (!enabled) return;
+    await _db
+        .from('messages')
+        .delete()
+        .eq('conversation_id', conversationId)
+        .gte('created_at', from.toUtc().toIso8601String());
   }
 
   Future<void> deleteConversation(String id) async {

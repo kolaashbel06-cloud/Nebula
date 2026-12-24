@@ -28,6 +28,7 @@ class LlmService {
   String instructions = '';
   String memory = '';
   bool memoryEnabled = true;
+  String? _lastGoodVision;
 
   bool get needsKey => apiKey.trim().isEmpty;
 
@@ -107,13 +108,18 @@ class LlmService {
     return b.toString();
   }
 
-  Map<String, dynamic> _toMessage(ChatMessage m) {
+  Map<String, dynamic> _toMessage(ChatMessage m, {bool keepImages = true}) {
     final role = m.isUser ? 'user' : 'assistant';
     final buffer = StringBuffer(m.content);
     final images = <Attachment>[];
-    for (final a in m.attachments) {
+    // Les images créées par Ulysse ne repartent pas vers le modèle.
+    for (final a in (m.isUser ? m.attachments : const <Attachment>[])) {
       if (a.isImage) {
-        images.add(a);
+        if (keepImages) {
+          images.add(a);
+        } else {
+          buffer.write('\n[image envoyée plus tôt]');
+        }
         continue;
       }
       var text = utf8.decode(a.bytes, allowMalformed: true);
@@ -147,6 +153,10 @@ class LlmService {
     String? webContext,
     String? systemOverride,
   ) {
+    ChatMessage? lastImg;
+    for (final m in history) {
+      if (m.isUser && m.attachments.any((a) => a.isImage)) lastImg = m;
+    }
     final request = http.Request('POST', Uri.parse('$_root/chat/completions'))
       ..headers.addAll({
         'Content-Type': 'application/json',
@@ -158,10 +168,87 @@ class LlmService {
         'temperature': 0.8,
         'messages': [
           {'role': 'system', 'content': systemOverride ?? _systemText(webContext)},
-          for (final m in history) _toMessage(m),
+          for (final m in history) _toMessage(m, keepImages: identical(m, lastImg)),
         ],
       });
     return client.send(request).timeout(const Duration(seconds: 30));
+  }
+
+  /// Images : essaie plusieurs modèles gratuits capables de voir, jusqu'à ce qu'un réponde.
+  Future<http.StreamedResponse> _sendVision(
+    http.Client client,
+    String key,
+    List<ChatMessage> history,
+    String? webContext,
+    String? systemOverride,
+  ) async {
+    final candidates = <String>[];
+    void add(String? m) {
+      if (m != null && m.isNotEmpty && m != 'openrouter/free' && !candidates.contains(m)) {
+        candidates.add(m);
+      }
+    }
+
+    add(_lastGoodVision);
+    add(visionModel);
+    for (final m in await _visionModels(client, key)) {
+      add(m);
+    }
+    if (candidates.isEmpty) candidates.add(visionModel);
+
+    var tried = 0;
+    for (final m in candidates) {
+      if (tried >= 6) break;
+      tried++;
+      final res = await _send(client, key, m, history, webContext, systemOverride);
+      if (res.statusCode == 200) {
+        _lastGoodVision = m;
+        return res;
+      }
+      if (res.statusCode == 401 || res.statusCode == 403) return res;
+      await res.stream.drain<void>();
+    }
+    throw LlmException(
+        "Aucun modèle gratuit d'analyse d'images n'est disponible pour le moment "
+        '(ils sont souvent saturés). Réessaie dans un instant.');
+  }
+
+  Future<List<String>> _visionModels(http.Client client, String key) async {
+    try {
+      final res = await client.get(
+        Uri.parse('$_root/models'),
+        headers: {'Authorization': 'Bearer $key'},
+      ).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return const [];
+      final data = (jsonDecode(res.body)['data'] as List?) ?? const [];
+      final openrouter = _root.contains('openrouter');
+      final out = <String>[];
+      for (final m in data) {
+        final map = m as Map<String, dynamic>;
+        final id = (map['id'] ?? '').toString();
+        if (id.isEmpty || _skip.any(id.contains)) continue;
+        final arch = map['architecture'];
+        final mods = arch is Map ? arch['input_modalities'] : null;
+        final sees = mods is List
+            ? mods.map((e) => e.toString()).contains('image')
+            : ['scout', 'maverick', 'vision', '-vl', 'pixtral'].any(id.contains);
+        if (!sees) continue;
+        if (openrouter && !id.endsWith(':free')) continue;
+        out.add(id);
+      }
+      int score(String id) {
+        const prefs = ['gemini', 'llama-4', 'gemma', 'qwen', 'mistral', 'pixtral'];
+        for (var i = 0; i < prefs.length; i++) {
+          if (id.contains(prefs[i])) return i;
+        }
+        return prefs.length;
+      }
+
+      out.sort((a, b) => score(a).compareTo(score(b)));
+      return out;
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// Renvoie la réponse morceau par morceau.
@@ -176,12 +263,15 @@ class LlmService {
       throw LlmException(
           'Aucune clé API. Ouvre Réglages et colle ta clé (gratuite sur console.groq.com/keys).');
     }
-    final hasImage = history.any((m) => m.attachments.any((a) => a.isImage));
+    final hasImage =
+        history.any((m) => m.isUser && m.attachments.any((a) => a.isImage));
     var useModel = hasImage ? visionModel : model;
 
     final client = http.Client();
     try {
-      var res = await _send(client, key, useModel, history, webContext, systemOverride);
+      http.StreamedResponse res = hasImage
+          ? await _sendVision(client, key, history, webContext, systemOverride)
+          : await _send(client, key, useModel, history, webContext, systemOverride);
 
       // Modèle retiré ou inconnu : on en cherche un autre automatiquement.
       if (res.statusCode == 404 || res.statusCode == 400) {

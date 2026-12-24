@@ -109,4 +109,12 @@ class SettingsService {
   // Réponse en arrière-plan
   static Future<bool> getBackground() => _getBool('background', true);
   static Future<void> setBackground(bool v) => _setBool('background', v);
+
+  // Création d'images (Cloudflare Workers AI)
+  static Future<String?> getCfAccount() => _get('cf_account');
+  static Future<void> setCfAccount(String? v) => _set('cf_account', v);
+  static Future<String?> getCfToken() => _get('cf_token');
+  static Future<void> setCfToken(String? v) => _set('cf_token', v);
+  static Future<String?> getCfModel() => _get('cf_model');
+  static Future<void> setCfModel(String? v) => _set('cf_model', v);
 }

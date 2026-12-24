@@ -21,6 +21,8 @@ Dans Supabase > Authentication > Providers, garde Email activé. Désactive « C
 
 ## Fonctions
 
+- Création d'images (Cloudflare Workers AI, FLUX schnell, gratuit) : + > Créer une image, ou « génère une image de… ». Identifiant de compte et jeton à saisir dans Paramètres > Capacités. L'analyse d'images essaie plusieurs modèles gratuits capables de voir.
+- Blocs de code façon ChatGPT (langage, copier, plein écran avec aperçu HTML), vignettes pour les pièces jointes, appui long sur un message (copier, sélectionner, modifier, partager).
 - Réponse en arrière-plan : si tu quittes l'appli pendant qu'Ulysse écrit, un service Android (notification discrète « Ulysse écrit sa réponse… ») garde l'appli active, puis une notification t'annonce la réponse. Fichiers Android : MainActivity.kt, KeepAliveService.kt, UlysseNotif.kt, ic_stat_ulysse.xml (rangés par le workflow). Limite : si tu fermes l'appli en la balayant dans les applis récentes, la réponse s'arrête (il faudrait alors un serveur + FCM).
 - Mémoire à long terme : Ulysse retient ce que tu lui confies (ou ce que tu lui demandes avec « souviens-toi que… ») et s'en sert dans toutes les conversations. Gérable dans Paramètres > Mémoire.
 - Menu façon Claude : Conversations (avec recherche), Rétrospective du mois, récents triables, profil et nouvelle conversation.
@@ -46,7 +48,7 @@ Si un modèle n'existe plus, Ulysse en cherche un autre automatiquement.
 
 ```
 lib/main.dart
-lib/core/        app_config, app_strings, app_theme, app_state, validators
+lib/core/        greetings, syntax_highlighter, app_config, app_strings, app_theme, app_state, validators
 lib/models/      message_model, conversation_model, attachment_model, search_result_model
 lib/services/    memory_service, llm_service, web_search_service, auth_service, chat_repository, settings_service
 lib/screens/     splash, lock_gate, lock, auth_gate, auth, chat, conversations, retrospective, settings et ses sous-pages (dont memory)

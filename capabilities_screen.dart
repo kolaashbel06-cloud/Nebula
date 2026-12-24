@@ -19,6 +19,8 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
   final _model = TextEditingController();
   final _vision = TextEditingController();
   final _tavily = TextEditingController();
+  final _cfAccount = TextEditingController();
+  final _cfToken = TextEditingController();
   bool _hideKey = true;
   bool _web = false;
 
@@ -36,6 +38,8 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
         (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
     _tavily.text = (await SettingsService.getTavilyKey()) ?? '';
     _web = await SettingsService.getWebSearch();
+    _cfAccount.text = (await SettingsService.getCfAccount()) ?? '';
+    _cfToken.text = (await SettingsService.getCfToken()) ?? '';
     if (mounted) setState(() {});
   }
 
@@ -46,6 +50,8 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
     _model.dispose();
     _vision.dispose();
     _tavily.dispose();
+    _cfAccount.dispose();
+    _cfToken.dispose();
     super.dispose();
   }
 
@@ -59,6 +65,8 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
     await SettingsService.setModel(_model.text);
     await SettingsService.setVisionModel(_vision.text);
     await SettingsService.setTavilyKey(_tavily.text);
+    await SettingsService.setCfAccount(_cfAccount.text);
+    await SettingsService.setCfToken(_cfToken.text);
     if (mounted) _toast('Enregistré.');
   }
 
@@ -100,6 +108,24 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
         const SettingsNote(
           'Sans clé, la recherche web marche déjà avec un quota gratuit limité. '
           'Pour plus : clé gratuite (1 000 recherches par mois, sans carte) sur app.tavily.com.',
+        ),
+        const SettingsLabel('Création d\'images (Cloudflare)'),
+        PillTextField(
+          controller: _cfAccount,
+          hint: 'Identifiant de compte (Account ID)',
+          icon: Icons.badge_outlined,
+        ),
+        const SizedBox(height: 10),
+        PillTextField(
+          controller: _cfToken,
+          hint: 'Jeton API Workers AI',
+          icon: Icons.vpn_key_outlined,
+          obscure: true,
+        ),
+        const SettingsNote(
+          'Gratuit : environ 200 images par jour, sans carte bancaire. Sur dash.cloudflare.com : '
+          'copie ton Account ID, puis crée un jeton avec le modèle « Workers AI » '
+          '(Workers AI > Use REST API > Create a Workers AI API Token).',
         ),
         const SettingsLabel('Clé API du fournisseur d\'IA'),
         PillTextField(

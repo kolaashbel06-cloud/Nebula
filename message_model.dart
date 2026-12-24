@@ -15,9 +15,9 @@ class ChatMessage {
   final String id;
   final String role;
   String content;
-  final DateTime createdAt;
+  DateTime createdAt;
   bool isError;
-  final List<Attachment> attachments;
+  List<Attachment> attachments;
 
   /// Vrai tant que le message n'est pas parti (affiche « Envoi… »).
   bool pendingSend = false;

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/services.dart';
 import 'package:nebula/core/app_strings.dart';
 
@@ -22,6 +24,22 @@ class BackgroundService {
       });
 
   static Future<void> stop() => _call('stop');
+
+  /// Ouvre le menu de partage Android avec ce texte.
+  static Future<void> share(String text) => _call('share', {'text': text});
+
+  /// Enregistre une image dans la galerie (dossier Ulysse).
+  static Future<bool> saveImage(Uint8List bytes, String name, String mime) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'saveImage',
+        {'bytes': bytes, 'name': name, 'mime': mime},
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   static Future<void> notify(String title, String body) =>
       _call('notify', {'title': title, 'body': body});

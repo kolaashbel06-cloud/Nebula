@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+- Création d'images avec Cloudflare Workers AI.
+- Analyse d'images plus fiable : plusieurs modèles gratuits essayés tour à tour.
+- Blocs de code avec en-tête, coloration, plein écran et aperçu HTML.
+- Accueil : logo seul et phrase qui change (parfois avec ton prénom), suggestions retirées.
+- Pièces jointes en vignettes ; appui long sur un message : copier, sélectionner, modifier, partager.
+
 ## 1.7.0
 - Ulysse continue d'écrire sa réponse quand tu quittes l'appli (service au premier plan) et envoie une notification quand elle est prête.
 - Si la connexion tombe pendant que tu es parti, la requête est relancée à ton retour.

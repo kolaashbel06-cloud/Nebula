@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:nebula/core/app_config.dart';
 import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_strings.dart';
+import 'package:nebula/core/greetings.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/conversation_model.dart';
@@ -19,10 +20,12 @@ import 'package:nebula/screens/settings_screen.dart';
 import 'package:nebula/services/auth_service.dart';
 import 'package:nebula/services/background_service.dart';
 import 'package:nebula/services/chat_repository.dart';
+import 'package:nebula/services/image_gen_service.dart';
 import 'package:nebula/services/llm_service.dart';
 import 'package:nebula/services/memory_service.dart';
 import 'package:nebula/services/settings_service.dart';
 import 'package:nebula/services/web_search_service.dart';
+import 'package:nebula/widgets/attachment_tile.dart';
 import 'package:nebula/widgets/history_drawer.dart';
 import 'package:nebula/widgets/message_bubble.dart';
 import 'package:nebula/widgets/model_picker_sheet.dart';
@@ -41,6 +44,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _llm = LlmService();
   final _search = WebSearchService();
   final _memory = MemoryService();
+  final _imageGen = ImageGenService();
+  final _focus = FocusNode();
   final _repo = ChatRepository();
   final _controller = TextEditingController();
   final _scroll = ScrollController();
@@ -57,6 +62,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _webSearch = false;
   bool _saveHistory = true;
   bool _memoryOn = true;
+  bool _imageMode = false;
+  ChatMessage? _editing;
+  String _greeting = '';
   bool _background = true;
   bool _askedNotif = false;
   bool _retryOnResume = false;
@@ -98,6 +106,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _stt.cancel();
     _controller.dispose();
     _scroll.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -106,6 +115,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _loadSettings() async {
     await _llm.loadFromSettings();
     _memoryOn = _llm.memoryEnabled;
+    await _imageGen.loadFromSettings();
+    if (_greeting.isEmpty) _greeting = Greetings.pick(_llm.nickname);
     _background = await SettingsService.getBackground();
     _search.tavilyKey = (await SettingsService.getTavilyKey()) ?? '';
     _webSearch = await SettingsService.getWebSearch();
@@ -272,6 +283,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _conversationId = null;
       _pinnedUser = null;
       _pinnedBot = null;
+      _editing = null;
+      _greeting = Greetings.pick(_llm.nickname);
     });
   }
 
@@ -400,6 +413,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             _menuTile(ctx, Icons.photo_camera_outlined, 'Prendre une photo', 'camera'),
             _menuTile(ctx, Icons.image_outlined, 'Ajouter des photos', 'photos'),
             _menuTile(ctx, Icons.attach_file_rounded, 'Ajouter des fichiers', 'files'),
+            _menuTile(ctx, Icons.brush_outlined,
+                _imageMode ? 'Annuler la création d\'image' : 'Créer une image', 'image'),
             _menuTile(ctx, Icons.public_rounded,
                 _webSearch ? 'Désactiver la recherche web' : 'Recherche web', 'web'),
             const SizedBox(height: 8),
@@ -414,6 +429,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         await _pickFiles(imagesOnly: true);
       case 'files':
         await _pickFiles();
+      case 'image':
+        setState(() => _imageMode = !_imageMode);
       case 'web':
         setState(() => _webSearch = !_webSearch);
         await SettingsService.setWebSearch(_webSearch);
@@ -528,11 +545,44 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (d != null && !d.isCompleted) d.complete();
   }
 
+  void _startEdit(ChatMessage m) {
+    if (_sending) return;
+    setState(() {
+      _editing = m;
+      _controller.text = m.content;
+      _controller.selection = TextSelection.collapsed(offset: m.content.length);
+      _pending
+        ..clear()
+        ..addAll(m.attachments);
+    });
+    _focus.requestFocus();
+  }
+
+  void _cancelEdit() {
+    setState(() {
+      _editing = null;
+      _controller.clear();
+      _pending.clear();
+    });
+  }
+
   Future<void> _send([String? preset]) async {
     final text = (preset ?? _controller.text).trim();
     final atts = preset == null ? List<Attachment>.of(_pending) : <Attachment>[];
     if ((text.isEmpty && atts.isEmpty) || _sending) return;
     final wasListening = _listening;
+
+    // Modification d'un message : on supprime ce message et tout ce qui le suit.
+    final edited = _editing;
+    if (edited != null) {
+      final idx = _messages.indexOf(edited);
+      setState(() {
+        if (idx >= 0) _messages.removeRange(idx, _messages.length);
+        _editing = null;
+      });
+    }
+    final imageRequested = _imageMode || ImageIntent.matches(text);
+    _imageMode = false;
     _controller.clear();
     _pending.clear();
 
@@ -560,12 +610,17 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     ].join('\n');
     await _persist(() async {
       if (!_saveHistory) return;
+      final id0 = _conversationId;
+      if (edited != null && id0 != null) await _repo.deleteFrom(id0, edited.createdAt);
       if (_repo.enabled && _conversationId == null) {
         final c = await _repo.createConversation(_titleFrom(saved));
         _conversationId = c.id;
       }
       final id = _conversationId;
-      if (id != null) await _repo.addMessage(id, 'user', saved);
+      if (id != null) {
+        final t = await _repo.addMessage(id, 'user', saved);
+        if (t != null) userMsg.createdAt = t;
+      }
     });
 
     if (_memoryOn) {
@@ -575,7 +630,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     }
 
-    await _generate(userMsg);
+    await _generate(userMsg, image: imageRequested);
   }
 
   Future<void> _regenerate() async {
@@ -584,6 +639,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (idx < 0) return;
     final lastUser = _messages[idx];
     final removed = _messages.last;
+    final wasImage = removed.attachments.any((a) => a.isImage);
     setState(() {
       _messages.removeLast();
       _sending = true;
@@ -597,7 +653,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (id != null) await _repo.deleteLastModelMessage(id);
       });
     }
-    await _generate(lastUser);
+    await _generate(lastUser, image: wasImage);
   }
 
   String _queryFor(ChatMessage userMsg) {
@@ -623,7 +679,63 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _generate(ChatMessage userMsg) async {
+  Future<void> _generateImage(ChatMessage userMsg, ChatMessage bot) async {
+    final request = userMsg.content.trim();
+    if (request.isEmpty) {
+      throw ImageGenException("Décris l'image que tu veux créer.");
+    }
+    setState(() => bot.status = "Création de l'image…");
+
+    // Le modèle d'image comprend mieux un prompt détaillé en anglais.
+    var prompt = request;
+    try {
+      final better = await _llm.complete(
+        request,
+        system: "Tu transformes la demande de l'utilisateur en un prompt détaillé pour un "
+            "modèle de génération d'images. Réponds uniquement avec le prompt, en anglais, "
+            "sur une seule ligne, sans guillemets (sujet, style, lumière, composition).",
+      );
+      final line = better.split('\n').first.trim();
+      if (line.isNotEmpty && line.length < 1500) prompt = line;
+    } catch (_) {}
+    if (_stopRequested) {
+      _dropBot(bot);
+      return;
+    }
+
+    final bytes = await _imageGen.generate(prompt);
+    if (_stopRequested) {
+      _dropBot(bot);
+      return;
+    }
+    final att = Attachment(
+      name: 'ulysse_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      mimeType: 'image/jpeg',
+      bytes: bytes,
+    );
+    final caption = request.length > 120 ? '${request.substring(0, 120)}…' : request;
+    final text = '[Image générée : $caption]';
+    AppState.haptic();
+    if (mounted) {
+      setState(() {
+        bot.status = null;
+        bot.attachments = [att];
+        bot.content = text;
+      });
+    }
+    if (_background && _lifecycle != AppLifecycleState.resumed) {
+      BackgroundService.notify('${AppStrings.appName} a créé ton image', caption);
+    }
+    await _persist(() async {
+      final id = _conversationId;
+      if (_saveHistory && id != null) {
+        final t = await _repo.addMessage(id, 'model', text);
+        if (t != null) bot.createdAt = t;
+      }
+    });
+  }
+
+  Future<void> _generate(ChatMessage userMsg, {bool image = false}) async {
     final bot = ChatMessage.local('model', '');
     try {
       if (_stopRequested) return;
@@ -639,6 +751,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _pinnedBot = bot;
       });
       _scheduleMeasure();
+
+      if (image) {
+        await _generateImage(userMsg, bot);
+        return;
+      }
 
       // Recherche web (si activée)
       String? webContext;
@@ -720,7 +837,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       await _persist(() async {
         final id = _conversationId;
         if (_saveHistory && id != null) {
-          await _repo.addMessage(id, 'model', shown);
+          final t = await _repo.addMessage(id, 'model', shown);
+          if (t != null) bot.createdAt = t;
         }
       });
       if (_memoryOn) {
@@ -741,7 +859,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       if (!mounted) return;
       setState(() {
-        bot.content = e is LlmException ? e.message : 'Erreur inattendue : $e';
+        bot.content = e is LlmException
+            ? e.message
+            : e is ImageGenException
+                ? e.message
+                : 'Erreur inattendue : $e';
         bot.isError = true;
         bot.status = null;
       });
@@ -883,6 +1005,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               message: m,
               streaming: _sending && last && !m.isUser,
               onRegenerate: (!_sending && last && !m.isUser) ? _regenerate : null,
+          onEdit: (m.isUser && !_sending) ? () => _startEdit(m) : null,
             );
             if (identical(m, _pinnedUser)) {
               item = _measured(_userKey, item);
@@ -911,44 +1034,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Widget _buildWelcome(AppPalette p) {
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(30),
-              child: Image.asset('assets/icon/icon.png', width: 96, height: 96),
+            Image.asset(
+              'assets/icon/logo_mark.png',
+              width: 84,
+              height: 84,
+              color: p.accent,
+              colorBlendMode: BlendMode.srcIn,
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 28),
             Text(
-              AppStrings.welcomeTitle,
+              _greeting,
               textAlign: TextAlign.center,
-              style: AppFonts.content(context, size: 26, height: 1.25),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              AppStrings.welcomeSubtitle,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: p.muted),
-            ),
-            const SizedBox(height: 24),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final s in AppStrings.suggestions)
-                  ActionChip(
-                    label: Text(s),
-                    shape: StadiumBorder(side: BorderSide(color: p.border)),
-                    backgroundColor: p.surface,
-                    labelStyle: TextStyle(color: p.text),
-                    onPressed: () => _send(s),
-                  ),
-              ],
+              style: AppFonts.content(context, size: 27, height: 1.25),
             ),
             if (_llm.needsKey) ...[
-              const SizedBox(height: 28),
+              const SizedBox(height: 32),
               NebulaButton(
                 label: 'Ajouter ma clé API',
                 icon: Icons.key_rounded,
@@ -1032,9 +1136,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _pendingPill(AppPalette p, int index) {
-    final a = _pending[index];
-    final icon = a.isImage ? Icons.image_outlined : Icons.insert_drive_file_outlined;
+  Widget _imagePill(AppPalette p) {
     return Container(
       height: 38,
       padding: const EdgeInsets.only(left: 12, right: 2),
@@ -1045,23 +1147,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 16, color: p.muted),
+          Icon(Icons.brush_outlined, size: 16, color: p.text),
           const SizedBox(width: 6),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 130),
-            child: Text(
-              a.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
+          const Text("Créer une image", style: TextStyle(fontSize: 13)),
           IconButton(
-            tooltip: 'Retirer',
+            tooltip: 'Annuler',
             visualDensity: VisualDensity.compact,
             iconSize: 16,
             icon: const Icon(Icons.close_rounded),
-            onPressed: () => setState(() => _pending.removeAt(index)),
+            onPressed: () => setState(() => _imageMode = false),
           ),
         ],
       ),
@@ -1080,7 +1174,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_pending.isNotEmpty || _webSearch)
+          if (_editing != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.edit_outlined, size: 16, color: p.muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text('Modification du message',
+                        style: TextStyle(color: p.muted, fontSize: 13.5)),
+                  ),
+                  GestureDetector(
+                    onTap: _cancelEdit,
+                    child: Icon(Icons.close_rounded, size: 18, color: p.muted),
+                  ),
+                ],
+              ),
+            ),
+          if (_webSearch || _imageMode)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: SizedBox(
@@ -1093,23 +1205,45 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         padding: const EdgeInsets.only(right: 8),
                         child: _webPill(p),
                       ),
-                    for (var i = 0; i < _pending.length; i++)
+                    if (_imageMode)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: _pendingPill(p, i),
+                        child: _imagePill(p),
                       ),
                   ],
                 ),
               ),
             ),
+          if (_pending.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: SizedBox(
+                height: 92,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _pending.length,
+                  separatorBuilder: (context, i) => const SizedBox(width: 10),
+                  itemBuilder: (context, i) => AttachmentTile(
+                    attachment: _pending[i],
+                    size: 92,
+                    onRemove: () => setState(() => _pending.removeAt(i)),
+                  ),
+                ),
+              ),
+            ),
           TextField(
             controller: _controller,
+            focusNode: _focus,
             minLines: 1,
             maxLines: 6,
             keyboardType: TextInputType.multiline,
             style: AppFonts.content(context, size: 16.5, height: 1.35),
             decoration: InputDecoration(
-              hintText: _listening ? "Je t'écoute…" : AppStrings.inputHint,
+              hintText: _listening
+                  ? "Je t'écoute…"
+                  : _imageMode
+                      ? "Décris l'image à créer…"
+                      : AppStrings.inputHint,
               hintStyle: TextStyle(color: p.muted),
               filled: false,
               isDense: true,
