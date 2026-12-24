@@ -43,6 +43,8 @@ jobs:
           ranger "app_theme.dart"         lib/core
           ranger "app_state.dart"         lib/core
           ranger "validators.dart"        lib/core
+          ranger "greetings.dart"         lib/core
+          ranger "syntax_highlighter.dart" lib/core
           ranger "*_model.dart"           lib/models
           ranger "*_service.dart"         lib/services
           ranger "chat_repository.dart"   lib/services
@@ -55,9 +57,12 @@ jobs:
           ranger "message_bubble.dart"    lib/widgets
           ranger "typing_indicator.dart"  lib/widgets
           ranger "history_drawer.dart"    lib/widgets
+          ranger "attachment_tile.dart"   lib/widgets
+          ranger "code_block.dart"        lib/widgets
           ranger "settings_widgets.dart"  lib/widgets
           ranger "model_picker_sheet.dart" lib/widgets
           ranger "icon.png"               assets/icon
+          ranger "logo_mark.png"          assets/icon
           ranger "supabase_schema.sql"    supabase
           ranger "widget_test.dart"       test
 
