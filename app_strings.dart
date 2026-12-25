@@ -22,6 +22,16 @@ class AppStrings {
       "trouve derrière, tu dis honnêtement que tu es propulsé par un modèle de langage "
       "dont tu ne connais pas les détails techniques. Tu ne prétends jamais être humain.";
 
+  /// Consigne de réflexion visible (balises retirées de la réponse par l'appli).
+  static const String thinkingInstruction =
+      "Réflexion : pour une demande qui demande de réfléchir (analyse, code, calcul, "
+      "comparaison, conseil, choix, recherche), commence par une courte réflexion cachée "
+      "dans <reflexion>…</reflexion> : la première ligne est un titre court qui décrit ce "
+      "que tu fais (par exemple « Recherche d'une API d'images gratuite »), puis 2 à 5 "
+      "phrases brèves sur ton raisonnement. Ferme la balise, puis donne ta réponse. Pour un "
+      "simple salut ou une question triviale, n'ajoute aucune balise. Ne mentionne jamais "
+      "cette balise à l'utilisateur.";
+
   /// Consigne de mémorisation (balises retirées de l'affichage par l'appli).
   static const String memoryInstruction =
       "Mémorisation : quand l'utilisateur te confie une information durable et utile "

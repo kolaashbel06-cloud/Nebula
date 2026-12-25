@@ -9,6 +9,7 @@ import 'package:nebula/core/app_config.dart';
 import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/greetings.dart';
+import 'package:nebula/core/reply_parser.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/conversation_model.dart';
@@ -760,9 +761,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       // Recherche web (si activée)
       String? webContext;
       if (_webSearch && userMsg.content.trim().isNotEmpty) {
-        setState(() => bot.status = 'Recherche sur le web…');
+        final query = _queryFor(userMsg);
+        setState(() {
+          bot.status = 'Recherche sur le web…';
+          bot.steps = ['Recherche sur le web : « $query »'];
+        });
         try {
-          final results = await _search.search(_queryFor(userMsg));
+          final results = await _search.search(query);
           if (_stopRequested) {
             _dropBot(bot);
             return;
@@ -808,7 +813,20 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         (chunk) {
           buffer.write(chunk);
           if (!mounted) return;
-          setState(() => bot.content = MemoryTags.clean(buffer.toString()));
+          final parsed = ReplyParser.parse(buffer.toString());
+          setState(() {
+            bot.thinking = parsed.thinking;
+            bot.thinkingOpen = parsed.thinkingOpen;
+            if (parsed.thinking.isNotEmpty && bot.thinkStart == null) {
+              bot.thinkStart = DateTime.now();
+            }
+            if (!parsed.thinkingOpen &&
+                bot.thinkStart != null &&
+                bot.thinkSeconds == null) {
+              bot.thinkSeconds = DateTime.now().difference(bot.thinkStart!).inSeconds;
+            }
+            bot.content = MemoryTags.clean(parsed.answer);
+          });
         },
         onError: (Object e, StackTrace st) {
           if (!done.isCompleted) done.completeError(e, st);
@@ -820,7 +838,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       await done.future;
 
-      final shown = MemoryTags.clean(buffer.toString());
+      final parsedFinal = ReplyParser.parse(buffer.toString());
+      bot.thinking = parsedFinal.thinking;
+      bot.thinkingOpen = false;
+      final shown = MemoryTags.clean(parsedFinal.answer);
       if (shown.trim().isEmpty) {
         if (_stopRequested) {
           _dropBot(bot);

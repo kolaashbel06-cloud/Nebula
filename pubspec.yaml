@@ -31,6 +31,7 @@ flutter:
   assets:
     - assets/icon/icon.png
     - assets/icon/logo_mark.png
+    - assets/images/google_logo.png
 
 flutter_launcher_icons:
   android: true

@@ -91,6 +91,52 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
+  void _googleSoon() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('La connexion avec Google arrive bientôt.')),
+    );
+  }
+
+  /// Carte « Se connecter avec Google » : l'emplacement de gauche accueille google_logo.png.
+  Widget _googleCard(AppPalette p) {
+    return Material(
+      color: p.surface,
+      shape: StadiumBorder(side: BorderSide(color: p.border)),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: _googleSoon,
+        child: SizedBox(
+          height: 68,
+          child: Row(
+            children: [
+              const SizedBox(width: 24),
+              SizedBox(
+                width: 36,
+                height: 36,
+                child: Image.asset(
+                  'assets/images/google_logo.png',
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stack) =>
+                      Icon(Icons.account_circle_outlined, color: p.muted),
+                ),
+              ),
+              const SizedBox(width: 18),
+              const Expanded(
+                child: Center(
+                  child: Text(
+                    'Se connecter avec Google',
+                    style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 78),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = AppPalette.of(context);
@@ -170,6 +216,19 @@ class _AuthScreenState extends State<AuthScreen> {
                       loading: _loading,
                       onPressed: _submit,
                     ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        Expanded(child: Divider(color: p.border)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          child: Text('ou', style: TextStyle(color: p.muted)),
+                        ),
+                        Expanded(child: Divider(color: p.border)),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    _googleCard(p),
                     const SizedBox(height: 8),
                     TextButton(
                       onPressed: _loading

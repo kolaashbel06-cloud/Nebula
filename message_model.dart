@@ -25,6 +25,15 @@ class ChatMessage {
   /// Étape en cours (ex. « Recherche sur le web… »).
   String? status;
 
+  /// Réflexion de l'IA (affichée dans la ligne dépliable au-dessus de la réponse).
+  String thinking = '';
+  bool thinkingOpen = false;
+  DateTime? thinkStart;
+  int? thinkSeconds;
+
+  /// Étapes réalisées avant de répondre (ex. recherche web).
+  List<String> steps = const [];
+
   /// Ex. « Mémoire mise à jour » quand un souvenir a été ajouté.
   String? memoryNote;
 

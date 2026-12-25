@@ -4,13 +4,13 @@ import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
-import 'package:nebula/models/search_result_model.dart';
 import 'package:nebula/screens/image_viewer_screen.dart';
 import 'package:nebula/services/background_service.dart';
 import 'package:nebula/widgets/attachment_tile.dart';
 import 'package:nebula/widgets/code_block.dart';
+import 'package:nebula/widgets/sources_sheet.dart';
+import 'package:nebula/widgets/thinking_row.dart';
 import 'package:nebula/widgets/typing_indicator.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 /// Message de l'utilisateur (bulle) ou d'Ulysse (texte libre, code, images, actions).
 class MessageBubble extends StatelessWidget {
@@ -194,36 +194,19 @@ class MessageBubble extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (waiting)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const TypingIndicator(),
-                if (message.status != null) ...[
-                  const SizedBox(width: 10),
-                  Text(message.status!, style: TextStyle(color: p.muted, fontSize: 14)),
-                ],
-              ],
-            ),
-          )
+          (message.thinking.isNotEmpty || message.steps.isNotEmpty || message.status != null)
+              ? ThinkingRow(message: message, live: true)
+              : const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: TypingIndicator(),
+                )
         else ...[
+          if (message.thinking.isNotEmpty || message.steps.isNotEmpty)
+            ThinkingRow(message: message, live: false),
           for (final a in message.attachments)
             if (a.isImage) _generatedImage(context, p, a),
           if (message.content.isNotEmpty) ..._blocks(context, p, message.content, fg),
         ],
-        if (!waiting && message.sources.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < message.sources.length; i++)
-                  _sourcePill(p, i, message.sources[i]),
-              ],
-            ),
-          ),
         if (message.memoryNote != null && !waiting)
           Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -261,6 +244,10 @@ class MessageBubble extends StatelessWidget {
                   }),
                 if (onRegenerate != null)
                   _action(p, Icons.refresh_rounded, 'Régénérer', onRegenerate!),
+                if (message.sources.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  SourcesChip(sources: message.sources),
+                ],
               ],
             ),
           ),
@@ -306,41 +293,6 @@ class MessageBubble extends StatelessWidget {
               child: Image.memory(a.bytes, fit: BoxFit.fitWidth, width: double.infinity),
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _sourcePill(AppPalette p, int index, SearchResult r) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-      onTap: () async {
-        try {
-          await launchUrl(Uri.parse(r.url), mode: LaunchMode.externalApplication);
-        } catch (_) {}
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(AppTheme.pillRadius),
-          border: Border.all(color: p.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('${index + 1}', style: TextStyle(color: p.muted, fontSize: 12.5)),
-            const SizedBox(width: 6),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 160),
-              child: Text(
-                r.domain.isEmpty ? r.title : r.domain,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
-              ),
-            ),
-          ],
         ),
       ),
     );

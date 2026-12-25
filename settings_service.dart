@@ -117,4 +117,8 @@ class SettingsService {
   static Future<void> setCfToken(String? v) => _set('cf_token', v);
   static Future<String?> getCfModel() => _get('cf_model');
   static Future<void> setCfModel(String? v) => _set('cf_model', v);
+
+  // Réflexion visible
+  static Future<bool> getThinking() => _getBool('thinking', true);
+  static Future<void> setThinking(bool v) => _setBool('thinking', v);
 }

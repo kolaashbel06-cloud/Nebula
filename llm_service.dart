@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:nebula/core/app_config.dart';
 import 'package:nebula/core/app_strings.dart';
+import 'package:nebula/core/reply_parser.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/message_model.dart';
 import 'package:nebula/services/memory_service.dart';
@@ -28,6 +29,7 @@ class LlmService {
   String instructions = '';
   String memory = '';
   bool memoryEnabled = true;
+  bool thinkingEnabled = true;
   String? _lastGoodVision;
 
   bool get needsKey => apiKey.trim().isEmpty;
@@ -42,6 +44,7 @@ class LlmService {
     nickname = (await SettingsService.getNickname()) ?? '';
     instructions = (await SettingsService.getInstructions()) ?? '';
     memoryEnabled = await SettingsService.getMemoryEnabled();
+    thinkingEnabled = await SettingsService.getThinking();
     memory = '';
     if (memoryEnabled) {
       try {
@@ -59,7 +62,7 @@ class LlmService {
     )) {
       b.write(c);
     }
-    return b.toString().trim();
+    return ReplyParser.parse(b.toString()).answer.trim();
   }
 
   String get _root => baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
@@ -86,6 +89,11 @@ class LlmService {
       b
         ..write("\n\nInstructions de l'utilisateur :\n")
         ..write(instructions.trim());
+    }
+    if (thinkingEnabled) {
+      b
+        ..write('\n\n')
+        ..write(AppStrings.thinkingInstruction);
     }
     if (memoryEnabled) {
       if (memory.trim().isNotEmpty) {
@@ -306,14 +314,29 @@ class LlmService {
         sink.addError(TimeoutException('inactif'));
         sink.close();
       });
+      var inReasoning = false;
       await for (final line in lines) {
         if (!line.startsWith('data:')) continue;
         final payload = line.substring(5).trim();
         if (payload.isEmpty) continue;
         if (payload == '[DONE]') break;
-        final text = _extract(payload);
-        if (text.isNotEmpty) yield text;
+        final parts = _extractParts(payload);
+        if (parts.$1.isNotEmpty) {
+          if (!inReasoning) {
+            inReasoning = true;
+            yield '<reflexion>';
+          }
+          yield parts.$1;
+        }
+        if (parts.$2.isNotEmpty) {
+          if (inReasoning) {
+            inReasoning = false;
+            yield '</reflexion>';
+          }
+          yield parts.$2;
+        }
       }
+      if (inReasoning) yield '</reflexion>';
     } on LlmException {
       rethrow;
     } on TimeoutException {
@@ -325,16 +348,19 @@ class LlmService {
     }
   }
 
-  String _extract(String payload) {
+  /// (raisonnement, texte) contenus dans un morceau du flux.
+  (String, String) _extractParts(String payload) {
     try {
       final json = jsonDecode(payload) as Map<String, dynamic>;
       final choices = json['choices'] as List?;
-      if (choices == null || choices.isEmpty) return '';
+      if (choices == null || choices.isEmpty) return ('', '');
       final delta = (choices.first as Map<String, dynamic>)['delta'];
-      final content = delta is Map ? delta['content'] : null;
-      return content is String ? content : '';
+      if (delta is! Map) return ('', '');
+      final r = delta['reasoning'] ?? delta['reasoning_content'];
+      final c = delta['content'];
+      return (r is String ? r : '', c is String ? c : '');
     } catch (_) {
-      return '';
+      return ('', '');
     }
   }
 

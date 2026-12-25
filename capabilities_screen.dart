@@ -23,6 +23,7 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
   final _cfToken = TextEditingController();
   bool _hideKey = true;
   bool _web = false;
+  bool _thinking = true;
 
   @override
   void initState() {
@@ -38,6 +39,7 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
         (await SettingsService.getVisionModel()) ?? AppConfig.llmVisionModel;
     _tavily.text = (await SettingsService.getTavilyKey()) ?? '';
     _web = await SettingsService.getWebSearch();
+    _thinking = await SettingsService.getThinking();
     _cfAccount.text = (await SettingsService.getCfAccount()) ?? '';
     _cfToken.text = (await SettingsService.getCfToken()) ?? '';
     if (mounted) setState(() {});
@@ -89,6 +91,16 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
       title: 'Capacités',
       children: [
         SettingsGroup(children: [
+          SettingsToggleRow(
+            title: 'Réflexion',
+            subtitle:
+                "Ulysse réfléchit avant de répondre aux questions complexes et montre ses étapes dans une ligne dépliable.",
+            value: _thinking,
+            onChanged: (v) async {
+              setState(() => _thinking = v);
+              await SettingsService.setThinking(v);
+            },
+          ),
           SettingsToggleRow(
             title: 'Recherche web',
             subtitle: 'Ulysse cherche sur internet avant de répondre et cite ses sources.',
