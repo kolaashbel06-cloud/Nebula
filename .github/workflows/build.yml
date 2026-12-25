@@ -44,6 +44,7 @@ jobs:
           ranger "app_state.dart"         lib/core
           ranger "validators.dart"        lib/core
           ranger "greetings.dart"         lib/core
+          ranger "reply_parser.dart"      lib/core
           ranger "syntax_highlighter.dart" lib/core
           ranger "*_model.dart"           lib/models
           ranger "*_service.dart"         lib/services
@@ -57,12 +58,15 @@ jobs:
           ranger "message_bubble.dart"    lib/widgets
           ranger "typing_indicator.dart"  lib/widgets
           ranger "history_drawer.dart"    lib/widgets
+          ranger "settings_widgets.dart"  lib/widgets
           ranger "attachment_tile.dart"   lib/widgets
           ranger "code_block.dart"        lib/widgets
-          ranger "settings_widgets.dart"  lib/widgets
+          ranger "thinking_row.dart"      lib/widgets
+          ranger "sources_sheet.dart"     lib/widgets
           ranger "model_picker_sheet.dart" lib/widgets
           ranger "icon.png"               assets/icon
           ranger "logo_mark.png"          assets/icon
+          ranger "google_logo.png"        assets/images
           ranger "supabase_schema.sql"    supabase
           ranger "widget_test.dart"       test
 
@@ -77,7 +81,7 @@ jobs:
             cp -r /tmp/scaffold/android ./android
           fi
           MANIFEST=android/app/src/main/AndroidManifest.xml
-          # Permissions : Internet, micro (dictée vocale), Bluetooth (casque)
+          # Permissions : Internet, micro (dictée), Bluetooth (casque), service au premier plan, notifications
           add_perm() {
             if ! grep -q "android.permission.$1\"" "$MANIFEST"; then
               sed -i "s|<application|<uses-permission android:name=\"android.permission.$1\"/>\n    <application|" "$MANIFEST"
