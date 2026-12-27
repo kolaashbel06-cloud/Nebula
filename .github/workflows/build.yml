@@ -46,6 +46,7 @@ jobs:
           ranger "greetings.dart"         lib/core
           ranger "reply_parser.dart"      lib/core
           ranger "syntax_highlighter.dart" lib/core
+          ranger "speech_text.dart"       lib/core
           ranger "*_model.dart"           lib/models
           ranger "*_service.dart"         lib/services
           ranger "chat_repository.dart"   lib/services
@@ -68,6 +69,7 @@ jobs:
           ranger "logo_mark.png"          assets/icon
           ranger "google_logo.png"        assets/images
           ranger "supabase_schema.sql"    supabase
+          ranger "supabase_migration.sql" supabase
           ranger "widget_test.dart"       test
 
           test -f lib/main.dart || { echo "ERREUR : main.dart introuvable"; exit 1; }
@@ -95,6 +97,18 @@ jobs:
             sed -i 's|<application|<queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService"/>\n        </intent>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>\n    </queries>\n    <application|' "$MANIFEST"
           fi
           sed -i 's|android:label="[^"]*"|android:label="Ulysse"|' "$MANIFEST"
+          # Retour de la connexion Google : lien com.nebula.nebula://login-callback
+          if ! grep -q 'login-callback' "$MANIFEST"; then
+            printf '%s\n' \
+              '        <intent-filter>' \
+              '            <action android:name="android.intent.action.VIEW"/>' \
+              '            <category android:name="android.intent.category.DEFAULT"/>' \
+              '            <category android:name="android.intent.category.BROWSABLE"/>' \
+              '            <data android:scheme="com.nebula.nebula" android:host="login-callback"/>' \
+              '        </intent-filter>' > /tmp/ulysse_filter.xml
+            LINE=$(grep -n '</activity>' "$MANIFEST" | head -1 | cut -d: -f1)
+            sed -i "$((LINE-1))r /tmp/ulysse_filter.xml" "$MANIFEST"
+          fi
           # Service au premier plan : garde Ulysse actif pendant qu'il répond
           if ! grep -q 'KeepAliveService' "$MANIFEST"; then
             sed -i 's|</application>|    <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync"/>\n    </application>|' "$MANIFEST"
@@ -119,8 +133,68 @@ jobs:
           ranger "KeepAliveService.kt" "$KDIR"
           ranger "UlysseNotif.kt"      "$KDIR"
           ranger "ic_stat_ulysse.xml"  android/app/src/main/res/drawable
+          ranger "ulysse.p12"          android/app
           for f in MainActivity KeepAliveService UlysseNotif; do
             sed -i "s/^package .*/package $PKG/" "$KDIR/$f.kt"
+          done
+
+      # Signature avec une clé fixe : les mises à jour s'installent par-dessus l'ancienne version.
+      - name: Signer l'APK avec la clé fixe
+        shell: bash
+        run: |
+          if [ ! -f android/app/ulysse.p12 ]; then
+            echo "ulysse.p12 absent : signature de test utilisée"
+            exit 0
+          fi
+          PW='qQH8R3nodTLeKLnQ8Ur1'
+          for f in android/app/build.gradle.kts android/app/build.gradle; do
+            if [ ! -f "$f" ]; then continue; fi
+            if grep -q "ulysseSigning" "$f"; then echo "Signature déjà configurée dans $f"; continue; fi
+            case "$f" in
+              *.kts)
+                {
+                  echo ''
+                  echo '// ulysseSigning : clé de signature fixe'
+                  echo 'android {'
+                  echo '    signingConfigs {'
+                  echo '        create("ulysseSigning") {'
+                  echo '            storeFile = file("ulysse.p12")'
+                  echo "            storePassword = \"$PW\""
+                  echo '            keyAlias = "ulysse"'
+                  echo "            keyPassword = \"$PW\""
+                  echo '            storeType = "pkcs12"'
+                  echo '        }'
+                  echo '    }'
+                  echo '    buildTypes {'
+                  echo '        getByName("release") {'
+                  echo '            signingConfig = signingConfigs.getByName("ulysseSigning")'
+                  echo '        }'
+                  echo '    }'
+                  echo '}'
+                } >> "$f" ;;
+              *)
+                {
+                  echo ''
+                  echo '// ulysseSigning : clé de signature fixe'
+                  echo 'android {'
+                  echo '    signingConfigs {'
+                  echo '        ulysseSigning {'
+                  echo '            storeFile file("ulysse.p12")'
+                  echo "            storePassword \"$PW\""
+                  echo '            keyAlias "ulysse"'
+                  echo "            keyPassword \"$PW\""
+                  echo '            storeType "pkcs12"'
+                  echo '        }'
+                  echo '    }'
+                  echo '    buildTypes {'
+                  echo '        release {'
+                  echo '            signingConfig signingConfigs.ulysseSigning'
+                  echo '        }'
+                  echo '    }'
+                  echo '}'
+                } >> "$f" ;;
+            esac
+            echo "Signature fixe configurée dans $f"
           done
 
       # Filet de sécurité : désactive le lint sur les builds release (sans effet sur l'APK).
