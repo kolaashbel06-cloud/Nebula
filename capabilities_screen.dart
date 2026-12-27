@@ -171,7 +171,7 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
         ),
         const SettingsNote(
           "Compteur approximatif, remis à zéro à 00:00 (UTC). OpenRouter gratuit : 50 requêtes par jour "
-          "(1 000 après un crédit unique de 10 $). Règle la limite selon ton fournisseur.",
+          "(1 000 après un crédit unique de 10 \$). Règle la limite selon ton fournisseur.",
         ),
         const SettingsLabel('Clé Tavily (optionnel)'),
         PillTextField(
