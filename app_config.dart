@@ -9,7 +9,7 @@ class AppConfig {
   static const String llmApiKey = String.fromEnvironment(
     'LLM_API_KEY',
     defaultValue:
-        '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',
+        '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',
   );
   static const String llmBaseUrl = String.fromEnvironment(
     'LLM_BASE_URL',
