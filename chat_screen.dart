@@ -10,12 +10,15 @@ import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/greetings.dart';
 import 'package:nebula/core/reply_parser.dart';
+import 'package:nebula/core/speech_text.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/conversation_model.dart';
 import 'package:nebula/models/message_model.dart';
+import 'package:nebula/models/project_model.dart';
 import 'package:nebula/models/search_result_model.dart';
 import 'package:nebula/screens/conversations_screen.dart';
+import 'package:nebula/screens/projects_screen.dart';
 import 'package:nebula/screens/retrospective_screen.dart';
 import 'package:nebula/screens/settings_screen.dart';
 import 'package:nebula/services/auth_service.dart';
@@ -64,6 +67,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _saveHistory = true;
   bool _memoryOn = true;
   bool _imageMode = false;
+  bool _voiceMode = false;
+  bool _autoTitle = true;
+  bool _needsTitle = false;
+  ChatMessage? _speaking;
+  Project? _project;
+  String? _imageContext;
   ChatMessage? _editing;
   String _greeting = '';
   bool _background = true;
@@ -95,6 +104,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    BackgroundService.ensureHandler();
+    BackgroundService.onSpeechDone = _onSpeechDone;
     _scroll.addListener(_onScroll);
     _loadSettings();
     _refreshHistory();
@@ -102,6 +113,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    BackgroundService.onSpeechDone = null;
+    BackgroundService.stopSpeaking();
     WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     _stt.cancel();
@@ -119,6 +132,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _imageGen.loadFromSettings();
     if (_greeting.isEmpty) _greeting = Greetings.pick(_llm.nickname);
     _background = await SettingsService.getBackground();
+    _autoTitle = await SettingsService.getAutoTitle();
     _search.tavilyKey = (await SettingsService.getTavilyKey()) ?? '';
     _webSearch = await SettingsService.getWebSearch();
     _saveHistory = await SettingsService.getSaveHistory();
@@ -191,6 +205,94 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  Future<Project?> _projectFor(String? id) async {
+    if (id == null) return null;
+    try {
+      return await _repo.getProject(id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _restoreImage(ChatMessage m) async {
+    try {
+      final bytes = await _repo.downloadImage(m.imagePath!);
+      if (!mounted) return;
+      setState(() => m.attachments = [
+            Attachment(name: 'image.jpg', mimeType: 'image/jpeg', bytes: bytes),
+          ]);
+    } catch (_) {}
+  }
+
+  Future<void> _openProjects() async {
+    final r = await Navigator.of(context).push<ProjectResult>(
+      MaterialPageRoute<ProjectResult>(builder: (_) => const ProjectsScreen()),
+    );
+    if (r == null || !mounted) return;
+    if (r.conversation != null) {
+      await _openConversation(r.conversation!, project: r.project);
+    } else if (r.newChat) {
+      _newChat();
+      setState(() => _project = r.project);
+    }
+  }
+
+  Future<void> _export(Conversation c) async {
+    try {
+      final msgs = c.id == _conversationId ? _messages : await _repo.loadMessages(c.id);
+      final b = StringBuffer('# ${c.title}\n\n');
+      for (final m in msgs) {
+        if (m.isError) continue;
+        b.writeln('**${m.isUser ? 'Moi' : AppStrings.appName} :** ${m.content}\n');
+      }
+      await BackgroundService.share(b.toString());
+    } catch (_) {
+      _toast("Impossible d'exporter cette conversation.");
+    }
+  }
+
+  // -------------------------------------------------------------------- voix
+
+  void _onSpeechDone() {
+    if (!mounted) return;
+    setState(() => _speaking = null);
+    if (_voiceMode && !_sending && !_listening) _toggleListening();
+  }
+
+  void _speak(ChatMessage m) {
+    if (identical(_speaking, m)) {
+      BackgroundService.stopSpeaking();
+      setState(() => _speaking = null);
+      return;
+    }
+    final txt = SpeechText.clean(m.content);
+    if (txt.isEmpty) return;
+    BackgroundService.speak(txt);
+    setState(() => _speaking = m);
+  }
+
+  Future<void> _toggleVoiceMode() async {
+    if (_voiceMode) {
+      setState(() => _voiceMode = false);
+      if (_listening) {
+        await _stt.stop();
+        if (mounted) setState(() => _listening = false);
+      }
+      BackgroundService.stopSpeaking();
+      if (mounted) setState(() => _speaking = null);
+      return;
+    }
+    setState(() => _voiceMode = true);
+    if (!_listening && !_sending) await _toggleListening();
+  }
+
+  Future<void> _editImage(String caption, String modification) async {
+    if (_sending) return;
+    _imageContext = caption;
+    _imageMode = true;
+    await _send(modification);
   }
 
   Future<void> _openConversations() async {
@@ -285,11 +387,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _pinnedUser = null;
       _pinnedBot = null;
       _editing = null;
+      _project = null;
       _greeting = Greetings.pick(_llm.nickname);
     });
   }
 
-  Future<void> _openConversation(Conversation c) async {
+  Future<void> _openConversation(Conversation c, {Project? project}) async {
     if (_sending) return;
     setState(() {
       _loadingConversation = true;
@@ -300,9 +403,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     try {
       final loaded = await _repo.loadMessages(c.id);
+      final proj = project ?? await _projectFor(c.projectId);
       if (!mounted) return;
-      setState(() => _messages.addAll(loaded));
+      setState(() {
+        _messages.addAll(loaded);
+        _project = proj;
+      });
       _scrollToEnd(jump: true);
+      for (final m in loaded.where((m) => m.imagePath != null)) {
+        _restoreImage(m);
+      }
     } catch (_) {
       _toast('Impossible de charger cette conversation.');
     } finally {
@@ -414,6 +524,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             _menuTile(ctx, Icons.photo_camera_outlined, 'Prendre une photo', 'camera'),
             _menuTile(ctx, Icons.image_outlined, 'Ajouter des photos', 'photos'),
             _menuTile(ctx, Icons.attach_file_rounded, 'Ajouter des fichiers', 'files'),
+            _menuTile(ctx, Icons.record_voice_over_outlined,
+                _voiceMode ? 'Arrêter la conversation vocale' : 'Conversation vocale', 'voice'),
             _menuTile(ctx, Icons.brush_outlined,
                 _imageMode ? 'Annuler la création d\'image' : 'Créer une image', 'image'),
             _menuTile(ctx, Icons.public_rounded,
@@ -430,6 +542,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         await _pickFiles(imagesOnly: true);
       case 'files':
         await _pickFiles();
+      case 'voice':
+        await _toggleVoiceMode();
       case 'image':
         setState(() => _imageMode = !_imageMode);
       case 'web':
@@ -460,8 +574,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if ((status == 'done' || status == 'notListening') && mounted) {
             final was = _listening;
             setState(() => _listening = false);
-            if (was && _autoSend && _controller.text.trim().isNotEmpty && !_sending) {
-              _send();
+            if (was && (_autoSend || _voiceMode) && !_sending) {
+              if (_controller.text.trim().isNotEmpty) {
+                _send();
+              } else if (_voiceMode) {
+                setState(() => _voiceMode = false);
+                _toast('Conversation vocale arrêtée : je n\'ai rien entendu.');
+              }
             }
           }
         },
@@ -571,6 +690,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final text = (preset ?? _controller.text).trim();
     final atts = preset == null ? List<Attachment>.of(_pending) : <Attachment>[];
     if ((text.isEmpty && atts.isEmpty) || _sending) return;
+    if (_speaking != null) {
+      BackgroundService.stopSpeaking();
+      _speaking = null;
+    }
     final wasListening = _listening;
 
     // Modification d'un message : on supprime ce message et tout ce qui le suit.
@@ -614,8 +737,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final id0 = _conversationId;
       if (edited != null && id0 != null) await _repo.deleteFrom(id0, edited.createdAt);
       if (_repo.enabled && _conversationId == null) {
-        final c = await _repo.createConversation(_titleFrom(saved));
+        final c = await _repo.createConversation(_titleFrom(saved), projectId: _project?.id);
         _conversationId = c.id;
+        _needsTitle = true;
       }
       final id = _conversationId;
       if (id != null) {
@@ -680,8 +804,25 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _makeTitle(String id, String question, String answer) async {
+    try {
+      final a = answer.length > 300 ? answer.substring(0, 300) : answer;
+      final t = await _llm.complete(
+        'Message : $question\nRéponse : $a',
+        system: "Écris un titre de 3 à 6 mots (sans guillemets ni point final) pour cette "
+            "conversation, dans la langue de l'utilisateur. Réponds uniquement avec le titre.",
+      );
+      final title = t.replaceAll(RegExp(r'["«»\n]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (title.isEmpty || title.length > 80) return;
+      await _repo.renameConversation(id, title);
+      await _refreshHistory();
+    } catch (_) {}
+  }
+
   Future<void> _generateImage(ChatMessage userMsg, ChatMessage bot) async {
     final request = userMsg.content.trim();
+    final ctx = _imageContext;
+    _imageContext = null;
     if (request.isEmpty) {
       throw ImageGenException("Décris l'image que tu veux créer.");
     }
@@ -691,7 +832,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     var prompt = request;
     try {
       final better = await _llm.complete(
-        request,
+        ctx == null ? request : '$ctx. Modification demandée : $request',
         system: "Tu transformes la demande de l'utilisateur en un prompt détaillé pour un "
             "modèle de génération d'images. Réponds uniquement avec le prompt, en anglais, "
             "sur une seule ligne, sans guillemets (sujet, style, lumière, composition).",
@@ -714,7 +855,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       mimeType: 'image/jpeg',
       bytes: bytes,
     );
-    final caption = request.length > 120 ? '${request.substring(0, 120)}…' : request;
+    final full = ctx == null ? request : '$ctx — $request';
+    final caption = full.length > 160 ? '${full.substring(0, 160)}…' : full;
     final text = '[Image générée : $caption]';
     AppState.haptic();
     if (mounted) {
@@ -730,7 +872,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _persist(() async {
       final id = _conversationId;
       if (_saveHistory && id != null) {
-        final t = await _repo.addMessage(id, 'model', text);
+        String? path;
+        try {
+          path = await _repo.uploadImage(bytes);
+        } catch (_) {}
+        final t = await _repo.addMessage(id, 'model', text, imagePath: path);
         if (t != null) bot.createdAt = t;
       }
     });
@@ -740,6 +886,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final bot = ChatMessage.local('model', '');
     try {
       if (_stopRequested) return;
+      final proj = _project;
+      _llm.projectContext = (proj != null && proj.instructions.trim().isNotEmpty)
+          ? 'Projet « ${proj.name} » : ${proj.instructions.trim()}'
+          : '';
       if (_background) {
         if (!_askedNotif) {
           _askedNotif = true;
@@ -805,6 +955,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           .streamReply(
             history,
             webContext: webContext,
+            onFallback: (m) =>
+                _toast('Le modèle était saturé : Ulysse a utilisé $m.'),
             onSent: () {
               if (mounted) setState(() => userMsg.pendingSend = false);
             },
@@ -862,6 +1014,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           if (t != null) bot.createdAt = t;
         }
       });
+      final convId = _conversationId;
+      if (_needsTitle && _autoTitle && convId != null && _saveHistory) {
+        _needsTitle = false;
+        unawaited(_makeTitle(convId, userMsg.content, shown));
+      }
+      if (_voiceMode && mounted) _speak(bot);
       if (_memoryOn) {
         final facts = MemoryTags.extract(buffer.toString());
         if (facts.isNotEmpty) {
@@ -880,6 +1038,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       if (!mounted) return;
       setState(() {
+        _voiceMode = false;
         bot.content = e is LlmException
             ? e.message
             : e is ImageGenException
@@ -916,6 +1075,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         initial: _initial,
         onConversations: _openConversations,
         onRetrospective: _openRetrospective,
+        onProjects: _openProjects,
+        onExport: _export,
         onSelect: _openConversation,
         onNew: _newChat,
         onDelete: _deleteConversation,
@@ -1027,6 +1188,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               streaming: _sending && last && !m.isUser,
               onRegenerate: (!_sending && last && !m.isUser) ? _regenerate : null,
           onEdit: (m.isUser && !_sending) ? () => _startEdit(m) : null,
+          onSpeak: m.isUser ? null : () => _speak(m),
+          speaking: identical(_speaking, m),
+          onImageEdit: _editImage,
             );
             if (identical(m, _pinnedUser)) {
               item = _measured(_userKey, item);
@@ -1157,6 +1321,37 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _infoPill(AppPalette p, IconData icon, String label, VoidCallback onClose) {
+    return Container(
+      height: 38,
+      padding: const EdgeInsets.only(left: 12, right: 2),
+      decoration: BoxDecoration(
+        color: p.surfaceHigh,
+        borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: p.text),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 150),
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13)),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            icon: const Icon(Icons.close_rounded),
+            onPressed: onClose,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _imagePill(AppPalette p) {
     return Container(
       height: 38,
@@ -1213,7 +1408,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ],
               ),
             ),
-          if (_webSearch || _imageMode)
+          if (_webSearch || _imageMode || _voiceMode || _project != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: SizedBox(
@@ -1230,6 +1425,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: _imagePill(p),
+                      ),
+                    if (_voiceMode)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _infoPill(p, Icons.record_voice_over_outlined,
+                            'Conversation vocale', _toggleVoiceMode),
+                      ),
+                    if (_project != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _infoPill(p, Icons.folder_outlined,
+                            _project!.name, () => setState(() => _project = null)),
                       ),
                   ],
                 ),

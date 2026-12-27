@@ -26,6 +26,7 @@ class LlmService {
   String model = AppConfig.llmModel;
   String visionModel = AppConfig.llmVisionModel;
   String nickname = '';
+  String projectContext = '';
   String instructions = '';
   String memory = '';
   bool memoryEnabled = true;
@@ -94,6 +95,11 @@ class LlmService {
       b
         ..write('\n\n')
         ..write(AppStrings.thinkingInstruction);
+    }
+    if (projectContext.trim().isNotEmpty) {
+      b
+        ..write('\n\n')
+        ..write(projectContext.trim());
     }
     if (memoryEnabled) {
       if (memory.trim().isNotEmpty) {
@@ -182,6 +188,31 @@ class LlmService {
     return client.send(request).timeout(const Duration(seconds: 30));
   }
 
+  Future<List<String>> _textFallbacks(String exclude) async {
+    try {
+      final ids = await listModels();
+      int score(String id) {
+        const prefs = ['llama', 'gemma', 'qwen', 'mistral', 'deepseek', 'gpt-oss'];
+        for (var i = 0; i < prefs.length; i++) {
+          if (id.contains(prefs[i])) return i;
+        }
+        return prefs.length;
+      }
+
+      final out = ids
+          .where((id) =>
+              id != exclude &&
+              id != 'openrouter/free' &&
+              !id.contains('vision') &&
+              !id.contains('-vl'))
+          .toList();
+      out.sort((a, b) => score(a).compareTo(score(b)));
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Images : essaie plusieurs modèles gratuits capables de voir, jusqu'à ce qu'un réponde.
   Future<http.StreamedResponse> _sendVision(
     http.Client client,
@@ -265,6 +296,7 @@ class LlmService {
     String? webContext,
     String? systemOverride,
     void Function()? onSent,
+    void Function(String model)? onFallback,
   }) async* {
     final key = apiKey.trim();
     if (key.isEmpty) {
@@ -300,12 +332,31 @@ class LlmService {
         res = await _send(client, key, useModel, history, webContext, systemOverride);
       }
 
+      // Modèle saturé : on essaie automatiquement d'autres modèles gratuits.
+      if (!hasImage && (res.statusCode == 429 || res.statusCode >= 500)) {
+        final code = res.statusCode;
+        final body = await res.stream.bytesToString();
+        http.StreamedResponse? alt;
+        for (final m in (await _textFallbacks(useModel)).take(3)) {
+          final r2 = await _send(client, key, m, history, webContext, systemOverride);
+          if (r2.statusCode == 200) {
+            alt = r2;
+            onFallback?.call(m);
+            break;
+          }
+          await r2.stream.drain<void>();
+        }
+        if (alt == null) throw LlmException(_explain(code, body));
+        res = alt;
+      }
+
       if (res.statusCode != 200) {
         final body = await res.stream.bytesToString();
         throw LlmException(_explain(res.statusCode, body));
       }
 
       onSent?.call();
+      SettingsService.incrementUsage();
 
       final lines = res.stream
           .transform(utf8.decoder)

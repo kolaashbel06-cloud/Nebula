@@ -121,4 +121,33 @@ class SettingsService {
   // Réflexion visible
   static Future<bool> getThinking() => _getBool('thinking', true);
   static Future<void> setThinking(bool v) => _setBool('thinking', v);
+
+  // Titres automatiques
+  static Future<bool> getAutoTitle() => _getBool('auto_title', true);
+  static Future<void> setAutoTitle(bool v) => _setBool('auto_title', v);
+
+  // Compteur de requêtes du jour (approximatif, remis à zéro à 00:00 UTC)
+  static String _today() {
+    final n = DateTime.now().toUtc();
+    return '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+  }
+
+  static Future<int> getUsageToday() async {
+    final d = await _get('usage_date');
+    if (d != _today()) return 0;
+    return int.tryParse((await _get('usage_count')) ?? '0') ?? 0;
+  }
+
+  static Future<void> incrementUsage() async {
+    final today = _today();
+    final d = await _get('usage_date');
+    var n = 0;
+    if (d == today) n = int.tryParse((await _get('usage_count')) ?? '0') ?? 0;
+    await _set('usage_date', today);
+    await _set('usage_count', '${n + 1}');
+  }
+
+  static Future<int> getUsageLimit() async =>
+      int.tryParse((await _get('usage_limit')) ?? '') ?? 50;
+  static Future<void> setUsageLimit(int v) => _set('usage_limit', v.toString());
 }

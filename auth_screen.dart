@@ -91,10 +91,25 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
-  void _googleSoon() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('La connexion avec Google arrive bientôt.')),
-    );
+  Future<void> _google() async {
+    setState(() {
+      _error = null;
+      _info = null;
+    });
+    try {
+      final launched = await _auth.signInWithGoogle();
+      if (!launched && mounted) {
+        setState(() => _error = "Impossible d'ouvrir la connexion Google.");
+      }
+      // Au retour dans l'appli, AuthGate affiche automatiquement le chat.
+    } on AuthException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error =
+            'Connexion Google impossible. Vérifie que Google est activé dans Supabase.');
+      }
+    }
   }
 
   /// Carte « Se connecter avec Google » : l'emplacement de gauche accueille google_logo.png.
@@ -104,7 +119,7 @@ class _AuthScreenState extends State<AuthScreen> {
       shape: StadiumBorder(side: BorderSide(color: p.border)),
       child: InkWell(
         customBorder: const StadiumBorder(),
-        onTap: _googleSoon,
+        onTap: _google,
         child: SizedBox(
           height: 68,
           child: Row(

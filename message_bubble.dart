@@ -20,12 +20,20 @@ class MessageBubble extends StatelessWidget {
     this.streaming = false,
     this.onRegenerate,
     this.onEdit,
+    this.onSpeak,
+    this.speaking = false,
+    this.onImageEdit,
   });
 
   final ChatMessage message;
   final bool streaming;
   final VoidCallback? onRegenerate;
   final VoidCallback? onEdit;
+  final VoidCallback? onSpeak;
+  final bool speaking;
+
+  /// Appelé quand on demande une modification d'une image créée : (description, modification).
+  final void Function(String caption, String modification)? onImageEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -205,7 +213,14 @@ class MessageBubble extends StatelessWidget {
             ThinkingRow(message: message, live: false),
           for (final a in message.attachments)
             if (a.isImage) _generatedImage(context, p, a),
-          if (message.content.isNotEmpty) ..._blocks(context, p, message.content, fg),
+          if (hasImages && message.content.startsWith('[Image générée'))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(_captionOf(message.content),
+                  style: TextStyle(color: p.muted, fontSize: 14.5, height: 1.4)),
+            )
+          else if (message.content.isNotEmpty)
+            ..._blocks(context, p, message.content, fg),
         ],
         if (message.memoryNote != null && !waiting)
           Padding(
@@ -242,6 +257,13 @@ class MessageBubble extends StatelessWidget {
                           content: Text('Copié'), duration: Duration(seconds: 1)),
                     );
                   }),
+                if (onSpeak != null && message.content.isNotEmpty)
+                  _action(
+                    p,
+                    speaking ? Icons.stop_circle_outlined : Icons.volume_up_rounded,
+                    speaking ? 'Arrêter la lecture' : 'Lire à voix haute',
+                    onSpeak!,
+                  ),
                 if (onRegenerate != null)
                   _action(p, Icons.refresh_rounded, 'Régénérer', onRegenerate!),
                 if (message.sources.isNotEmpty) ...[
@@ -276,22 +298,70 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  String _captionOf(String c) {
+    var t = c.trim();
+    const marker = '[Image générée :';
+    if (t.startsWith(marker)) t = t.substring(marker.length);
+    if (t.endsWith(']')) t = t.substring(0, t.length - 1);
+    return t.trim();
+  }
+
   Widget _generatedImage(BuildContext context, AppPalette p, Attachment a) {
+    final caption = _captionOf(message.content);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Align(
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: GestureDetector(
-            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => ImageViewerScreen(attachment: a),
-              fullscreenDialog: true,
-            )),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: Image.memory(a.bytes, fit: BoxFit.fitWidth, width: double.infinity),
-            ),
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Stack(
+            children: [
+              GestureDetector(
+                onTap: () async {
+                  final r = await Navigator.of(context).push<String>(
+                    MaterialPageRoute<String>(
+                      builder: (_) => ImageViewerScreen(
+                        attachment: a,
+                        caption: caption,
+                        editable: onImageEdit != null,
+                      ),
+                      fullscreenDialog: true,
+                    ),
+                  );
+                  if (r != null) onImageEdit?.call(caption, r);
+                },
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Image.memory(a.bytes, fit: BoxFit.fitWidth, width: double.infinity),
+                ),
+              ),
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: Material(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      final ok = await BackgroundService.saveImage(
+                          a.bytes, a.name, a.mimeType);
+                      messenger.showSnackBar(SnackBar(
+                        content: Text(ok
+                            ? 'Image enregistrée dans la galerie (dossier Ulysse).'
+                            : "Impossible d'enregistrer l'image."),
+                      ));
+                    },
+                    child: const SizedBox(
+                      width: 46,
+                      height: 46,
+                      child: Icon(Icons.download_rounded, color: Colors.white),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

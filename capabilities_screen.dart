@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:nebula/core/app_config.dart';
+import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/services/settings_service.dart';
 import 'package:nebula/widgets/nebula_button.dart';
 import 'package:nebula/widgets/pill_text_field.dart';
@@ -24,6 +25,9 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
   bool _hideKey = true;
   bool _web = false;
   bool _thinking = true;
+  bool _autoTitle = true;
+  int _usage = 0;
+  final _limit = TextEditingController();
 
   @override
   void initState() {
@@ -40,6 +44,9 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
     _tavily.text = (await SettingsService.getTavilyKey()) ?? '';
     _web = await SettingsService.getWebSearch();
     _thinking = await SettingsService.getThinking();
+    _autoTitle = await SettingsService.getAutoTitle();
+    _usage = await SettingsService.getUsageToday();
+    _limit.text = (await SettingsService.getUsageLimit()).toString();
     _cfAccount.text = (await SettingsService.getCfAccount()) ?? '';
     _cfToken.text = (await SettingsService.getCfToken()) ?? '';
     if (mounted) setState(() {});
@@ -54,6 +61,7 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
     _tavily.dispose();
     _cfAccount.dispose();
     _cfToken.dispose();
+    _limit.dispose();
     super.dispose();
   }
 
@@ -69,6 +77,9 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
     await SettingsService.setTavilyKey(_tavily.text);
     await SettingsService.setCfAccount(_cfAccount.text);
     await SettingsService.setCfToken(_cfToken.text);
+    final lim = int.tryParse(_limit.text.trim());
+    if (lim != null && lim > 0) await SettingsService.setUsageLimit(lim);
+    _usage = await SettingsService.getUsageToday();
     if (mounted) _toast('Enregistré.');
   }
 
@@ -102,6 +113,15 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
             },
           ),
           SettingsToggleRow(
+            title: 'Titres automatiques',
+            subtitle: "Ulysse donne un titre court à chaque nouvelle conversation (une requête de plus).",
+            value: _autoTitle,
+            onChanged: (v) async {
+              setState(() => _autoTitle = v);
+              await SettingsService.setAutoTitle(v);
+            },
+          ),
+          SettingsToggleRow(
             title: 'Recherche web',
             subtitle: 'Ulysse cherche sur internet avant de répondre et cite ses sources.',
             value: _web,
@@ -111,6 +131,48 @@ class _CapabilitiesScreenState extends State<CapabilitiesScreen> {
             },
           ),
         ]),
+        const SettingsLabel('Utilisation du jour'),
+        Builder(builder: (context) {
+          final lim = int.tryParse(_limit.text.trim()) ?? 50;
+          final ratio = lim <= 0 ? 0.0 : (_usage / lim).clamp(0.0, 1.0);
+          return Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: AppPalette.of(context).surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$_usage / $lim requêtes',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: ratio,
+                    minHeight: 8,
+                    backgroundColor: AppPalette.of(context).surfaceHigh,
+                    color: ratio >= 0.9
+                        ? AppPalette.of(context).danger
+                        : AppPalette.of(context).accent,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+        const SizedBox(height: 10),
+        PillTextField(
+          controller: _limit,
+          hint: 'Limite par jour',
+          icon: Icons.speed_rounded,
+          keyboardType: TextInputType.number,
+        ),
+        const SettingsNote(
+          "Compteur approximatif, remis à zéro à 00:00 (UTC). OpenRouter gratuit : 50 requêtes par jour "
+          "(1 000 après un crédit unique de 10 $). Règle la limite selon ton fournisseur.",
+        ),
         const SettingsLabel('Clé Tavily (optionnel)'),
         PillTextField(
           controller: _tavily,

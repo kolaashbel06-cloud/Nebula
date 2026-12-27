@@ -16,6 +16,25 @@ class BackgroundService {
     }
   }
 
+  /// Appelé quand la lecture à voix haute est terminée.
+  static void Function()? onSpeechDone;
+  static bool _handlerSet = false;
+
+  static void ensureHandler() {
+    if (_handlerSet) return;
+    _handlerSet = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'ttsDone') onSpeechDone?.call();
+    });
+  }
+
+  static Future<void> speak(String text) {
+    ensureHandler();
+    return _call('speak', {'text': text});
+  }
+
+  static Future<void> stopSpeaking() => _call('stopSpeaking');
+
   static Future<void> requestPermission() => _call('requestPermission');
 
   static Future<void> start() => _call('start', {

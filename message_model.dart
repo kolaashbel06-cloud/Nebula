@@ -10,6 +10,7 @@ class ChatMessage {
     DateTime? createdAt,
     this.isError = false,
     this.attachments = const [],
+    this.imagePath,
   }) : createdAt = createdAt ?? DateTime.now();
 
   final String id;
@@ -18,6 +19,9 @@ class ChatMessage {
   DateTime createdAt;
   bool isError;
   List<Attachment> attachments;
+
+  /// Chemin de l'image créée dans le stockage Supabase (pour la retrouver plus tard).
+  String? imagePath;
 
   /// Vrai tant que le message n'est pas parti (affiche « Envoi… »).
   bool pendingSend = false;
@@ -60,5 +64,6 @@ class ChatMessage {
         content: map['content'] as String,
         createdAt:
             DateTime.tryParse(map['created_at']?.toString() ?? '')?.toLocal(),
+        imagePath: map['image_path']?.toString(),
       );
 }

@@ -18,6 +18,8 @@ class HistoryDrawer extends StatefulWidget {
     required this.onSettings,
     required this.onConversations,
     required this.onRetrospective,
+    required this.onProjects,
+    required this.onExport,
   });
 
   final List<Conversation> conversations;
@@ -31,6 +33,8 @@ class HistoryDrawer extends StatefulWidget {
   final VoidCallback onSettings;
   final VoidCallback onConversations;
   final VoidCallback onRetrospective;
+  final VoidCallback onProjects;
+  final ValueChanged<Conversation> onExport;
 
   @override
   State<HistoryDrawer> createState() => _HistoryDrawerState();
@@ -85,6 +89,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
               ),
             ),
             _navRow(p, Icons.forum_outlined, 'Conversations', w.onConversations),
+            _navRow(p, Icons.folder_outlined, 'Projets', w.onProjects),
             _navRow(p, Icons.insights_rounded, 'Rétrospective', w.onRetrospective),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
@@ -150,10 +155,12 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                             onSelected: (value) {
                               _close();
                               if (value == 'rename') w.onRename(c);
+                              if (value == 'export') w.onExport(c);
                               if (value == 'delete') w.onDelete(c);
                             },
                             itemBuilder: (context) => const [
                               PopupMenuItem(value: 'rename', child: Text('Renommer')),
+                              PopupMenuItem(value: 'export', child: Text('Exporter')),
                               PopupMenuItem(value: 'delete', child: Text('Supprimer')),
                             ],
                           ),

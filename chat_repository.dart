@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:nebula/core/app_config.dart';
 import 'package:nebula/models/conversation_model.dart';
 import 'package:nebula/models/message_model.dart';
+import 'package:nebula/models/project_model.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Lecture / écriture des conversations dans Supabase.
@@ -20,9 +23,12 @@ class ChatRepository {
     return rows.map<Conversation>((r) => Conversation.fromMap(r)).toList();
   }
 
-  Future<Conversation> createConversation(String title) async {
-    final row =
-        await _db.from('conversations').insert({'title': title}).select().single();
+  Future<Conversation> createConversation(String title, {String? projectId}) async {
+    final row = await _db
+        .from('conversations')
+        .insert({'title': title, if (projectId != null) 'project_id': projectId})
+        .select()
+        .single();
     return Conversation.fromMap(row);
   }
 
@@ -37,7 +43,11 @@ class ChatRepository {
   }
 
   Future<DateTime?> addMessage(
-      String conversationId, String role, String content) async {
+    String conversationId,
+    String role,
+    String content, {
+    String? imagePath,
+  }) async {
     if (!enabled) return null;
     final row = await _db
         .from('messages')
@@ -45,6 +55,7 @@ class ChatRepository {
           'conversation_id': conversationId,
           'role': role,
           'content': content,
+          if (imagePath != null) 'image_path': imagePath,
         })
         .select('created_at')
         .single();
@@ -94,4 +105,69 @@ class ChatRepository {
     final uid = _db.auth.currentUser!.id;
     await _db.from('conversations').delete().eq('user_id', uid);
   }
+
+  // ------------------------------------------------------------------ projets
+
+  Future<List<Project>> listProjects() async {
+    if (!enabled) return [];
+    final rows = await _db
+        .from('projects')
+        .select()
+        .order('updated_at', ascending: false);
+    return rows.map<Project>((r) => Project.fromMap(r)).toList();
+  }
+
+  Future<Project?> getProject(String id) async {
+    if (!enabled) return null;
+    final row = await _db.from('projects').select().eq('id', id).maybeSingle();
+    return row == null ? null : Project.fromMap(row);
+  }
+
+  Future<Project> createProject(String name, String instructions) async {
+    final row = await _db
+        .from('projects')
+        .insert({'name': name, 'instructions': instructions})
+        .select()
+        .single();
+    return Project.fromMap(row);
+  }
+
+  Future<void> updateProject(String id, String name, String instructions) async {
+    await _db.from('projects').update({
+      'name': name,
+      'instructions': instructions,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', id);
+  }
+
+  Future<void> deleteProject(String id) async {
+    await _db.from('projects').delete().eq('id', id);
+  }
+
+  Future<List<Conversation>> listConversationsOfProject(String projectId) async {
+    if (!enabled) return [];
+    final rows = await _db
+        .from('conversations')
+        .select()
+        .eq('project_id', projectId)
+        .order('updated_at', ascending: false);
+    return rows.map<Conversation>((r) => Conversation.fromMap(r)).toList();
+  }
+
+  // ------------------------------------------------------------------- images
+
+  /// Envoie une image créée dans le stockage privé et renvoie son chemin.
+  Future<String> uploadImage(Uint8List bytes) async {
+    final uid = _db.auth.currentUser!.id;
+    final path = '$uid/${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await _db.storage.from('images').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(contentType: 'image/jpeg'),
+        );
+    return path;
+  }
+
+  Future<Uint8List> downloadImage(String path) =>
+      _db.storage.from('images').download(path);
 }
