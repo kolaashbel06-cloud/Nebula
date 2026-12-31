@@ -47,6 +47,8 @@ jobs:
           ranger "reply_parser.dart"      lib/core
           ranger "syntax_highlighter.dart" lib/core
           ranger "speech_text.dart"       lib/core
+          ranger "personas.dart"          lib/core
+          ranger "action_tags.dart"       lib/core
           ranger "*_model.dart"           lib/models
           ranger "*_service.dart"         lib/services
           ranger "chat_repository.dart"   lib/services
@@ -70,6 +72,7 @@ jobs:
           ranger "google_logo.png"        assets/images
           ranger "supabase_schema.sql"    supabase
           ranger "supabase_migration.sql" supabase
+          ranger "supabase_migration_2.sql" supabase
           ranger "widget_test.dart"       test
 
           test -f lib/main.dart || { echo "ERREUR : main.dart introuvable"; exit 1; }
@@ -109,6 +112,37 @@ jobs:
             LINE=$(grep -n '</activity>' "$MANIFEST" | head -1 | cut -d: -f1)
             sed -i "$((LINE-1))r /tmp/ulysse_filter.xml" "$MANIFEST"
           fi
+          # Alarmes et minuteurs demandés à Ulysse
+          if ! grep -q 'alarm.permission.SET_ALARM' "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>\n    <application|' "$MANIFEST"
+          fi
+          # Partage vers Ulysse (texte, images, audio) et raccourcis de l'icône
+          if ! grep -q 'ulysse_shortcuts' "$MANIFEST"; then
+            printf '%s\n' \
+              '        <intent-filter>' \
+              '            <action android:name="android.intent.action.SEND"/>' \
+              '            <category android:name="android.intent.category.DEFAULT"/>' \
+              '            <data android:mimeType="text/plain"/>' \
+              '        </intent-filter>' \
+              '        <intent-filter>' \
+              '            <action android:name="android.intent.action.SEND"/>' \
+              '            <category android:name="android.intent.category.DEFAULT"/>' \
+              '            <data android:mimeType="image/*"/>' \
+              '        </intent-filter>' \
+              '        <intent-filter>' \
+              '            <action android:name="android.intent.action.SEND"/>' \
+              '            <category android:name="android.intent.category.DEFAULT"/>' \
+              '            <data android:mimeType="audio/*"/>' \
+              '        </intent-filter>' \
+              '        <intent-filter>' \
+              '            <action android:name="android.intent.action.SEND_MULTIPLE"/>' \
+              '            <category android:name="android.intent.category.DEFAULT"/>' \
+              '            <data android:mimeType="image/*"/>' \
+              '        </intent-filter>' \
+              '        <meta-data android:name="android.app.shortcuts" android:resource="@xml/ulysse_shortcuts"/>' > /tmp/ulysse_share.xml
+            LINE=$(grep -n '</activity>' "$MANIFEST" | head -1 | cut -d: -f1)
+            sed -i "$((LINE-1))r /tmp/ulysse_share.xml" "$MANIFEST"
+          fi
           # Service au premier plan : garde Ulysse actif pendant qu'il répond
           if ! grep -q 'KeepAliveService' "$MANIFEST"; then
             sed -i 's|</application>|    <service android:name=".KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync"/>\n    </application>|' "$MANIFEST"
@@ -137,6 +171,33 @@ jobs:
           for f in MainActivity KeepAliveService UlysseNotif; do
             sed -i "s/^package .*/package $PKG/" "$KDIR/$f.kt"
           done
+          # Raccourcis de l'icône (appui long) : nouvelle conversation, voix, image
+          mkdir -p android/app/src/main/res/xml android/app/src/main/res/values
+          {
+            echo '<?xml version="1.0" encoding="utf-8"?>'
+            echo '<resources>'
+            echo '    <string name="sc_new_short">Nouvelle conversation</string>'
+            echo '    <string name="sc_new_long">Nouvelle conversation avec Ulysse</string>'
+            echo '    <string name="sc_voice_short">Conversation vocale</string>'
+            echo '    <string name="sc_voice_long">Parler avec Ulysse</string>'
+            echo '    <string name="sc_image_short">Créer une image</string>'
+            echo '    <string name="sc_image_long">Créer une image avec Ulysse</string>'
+            echo '</resources>'
+          } > android/app/src/main/res/values/ulysse_strings.xml
+          {
+            echo '<?xml version="1.0" encoding="utf-8"?>'
+            echo '<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">'
+            for sc in new_chat:sc_new voice:sc_voice image:sc_image; do
+              id=${sc%%:*}
+              pre=${sc#*:}
+              echo "  <shortcut android:shortcutId=\"$id\" android:enabled=\"true\" android:icon=\"@mipmap/ic_launcher\" android:shortcutShortLabel=\"@string/${pre}_short\" android:shortcutLongLabel=\"@string/${pre}_long\">"
+              echo "    <intent android:action=\"android.intent.action.VIEW\" android:targetPackage=\"$PKG\" android:targetClass=\"$PKG.MainActivity\">"
+              echo "      <extra android:name=\"shortcut\" android:value=\"$id\"/>"
+              echo '    </intent>'
+              echo '  </shortcut>'
+            done
+            echo '</shortcuts>'
+          } > android/app/src/main/res/xml/ulysse_shortcuts.xml
 
       # Signature avec une clé fixe : les mises à jour s'installent par-dessus l'ancienne version.
       - name: Signer l'APK avec la clé fixe
