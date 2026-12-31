@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:nebula/core/app_theme.dart';
+import 'package:nebula/services/background_service.dart';
 import 'package:nebula/services/settings_service.dart';
 import 'package:nebula/widgets/nebula_button.dart';
 import 'package:nebula/widgets/pill_text_field.dart';
@@ -17,6 +18,18 @@ class LockScreen extends StatefulWidget {
 class _LockScreenState extends State<LockScreen> {
   final _pin = TextEditingController();
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    // Première tentative automatique avec l'empreinte / le verrouillage du téléphone.
+    Future.delayed(const Duration(milliseconds: 400), _device);
+  }
+
+  Future<void> _device() async {
+    final ok = await BackgroundService.deviceAuth();
+    if (ok && mounted) widget.onUnlocked();
+  }
 
   @override
   void dispose() {
@@ -75,6 +88,13 @@ class _LockScreenState extends State<LockScreen> {
                   ],
                   const SizedBox(height: 20),
                   NebulaButton(label: 'Déverrouiller', onPressed: _submit),
+                  const SizedBox(height: 10),
+                  NebulaButton(
+                    label: "Empreinte ou verrouillage du téléphone",
+                    icon: Icons.fingerprint_rounded,
+                    outlined: true,
+                    onPressed: _device,
+                  ),
                 ],
               ),
             ),

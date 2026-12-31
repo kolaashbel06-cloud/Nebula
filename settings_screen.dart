@@ -129,7 +129,7 @@ class SettingsScreen extends StatelessWidget {
         ],
         const SizedBox(height: 28),
         Center(
-          child: Text('Ulysse 1.10.0 · by belop',
+          child: Text('Ulysse 1.11.0 · by belop',
               style: TextStyle(color: p.muted.withValues(alpha: 0.7))),
         ),
       ],

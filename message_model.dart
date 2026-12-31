@@ -1,5 +1,52 @@
+import 'package:nebula/core/action_tags.dart';
 import 'package:nebula/models/attachment_model.dart';
 import 'package:nebula/models/search_result_model.dart';
+
+/// Une version d'une réponse (régénération ou comparaison de modèles).
+class ReplyVersion {
+  ReplyVersion({
+    required this.content,
+    this.thinking = '',
+    this.steps = const [],
+    this.sources = const [],
+    this.attachments = const [],
+    this.actions = const [],
+    this.thinkSeconds,
+    this.label,
+  });
+
+  final String content;
+  final String thinking;
+  final List<String> steps;
+  final List<SearchResult> sources;
+  final List<Attachment> attachments;
+  final List<PhoneAction> actions;
+  final int? thinkSeconds;
+
+  /// Nom affiché dans le sélecteur (ex. le modèle utilisé).
+  final String? label;
+
+  factory ReplyVersion.from(ChatMessage m, {String? label}) => ReplyVersion(
+        content: m.content,
+        thinking: m.thinking,
+        steps: m.steps,
+        sources: m.sources,
+        attachments: m.attachments,
+        actions: m.actions,
+        thinkSeconds: m.thinkSeconds,
+        label: label,
+      );
+
+  void applyTo(ChatMessage m) {
+    m.content = content;
+    m.thinking = thinking;
+    m.steps = steps;
+    m.sources = sources;
+    m.attachments = attachments;
+    m.actions = actions;
+    m.thinkSeconds = thinkSeconds;
+  }
+}
 
 /// Un message du chat. `role` vaut "user" ou "model" (convention Gemini).
 class ChatMessage {
@@ -38,11 +85,18 @@ class ChatMessage {
   /// Étapes réalisées avant de répondre (ex. recherche web).
   List<String> steps = const [];
 
-  /// Ex. « Mémoire mise à jour » quand un souvenir a été ajouté.
-  String? memoryNote;
-
   /// Sources web utilisées pour cette réponse.
   List<SearchResult> sources = const [];
+
+  /// Actions proposées sur le téléphone (alarme, minuteur, agenda).
+  List<PhoneAction> actions = const [];
+
+  /// Versions de la réponse (régénérations, comparaison de modèles).
+  List<ReplyVersion> versions = [];
+  int versionIndex = 0;
+
+  /// Ex. « Mémoire mise à jour » quand un souvenir a été ajouté.
+  String? memoryNote;
 
   bool get isUser => role == 'user';
 

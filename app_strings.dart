@@ -32,6 +32,19 @@ class AppStrings {
       "simple salut ou une question triviale, n'ajoute aucune balise. Ne mentionne jamais "
       "cette balise à l'utilisateur.";
 
+  /// Consigne pour les actions sur le téléphone (balises retirées de l'affichage).
+  static const String actionInstruction =
+      "Actions sur le téléphone : si l'utilisateur te demande de mettre une alarme, un "
+      "minuteur, un rappel ou un événement d'agenda, confirme en une phrase puis ajoute à la "
+      "toute fin une balise <action>{json}</action>. Formats : alarme "
+      "{\"type\":\"alarm\",\"hour\":7,\"minute\":30,\"label\":\"Réveil\"} ; minuteur "
+      "{\"type\":\"timer\",\"seconds\":600,\"label\":\"Pâtes\"} ; événement ou rappel "
+      "{\"type\":\"event\",\"title\":\"Dentiste\",\"start\":\"2026-12-28T18:00\","
+      "\"end\":\"2026-12-28T19:00\",\"location\":\"\"} (dates ISO en heure locale, calculées "
+      "d'après la date et l'heure actuelles). Une balise par action ; ne mentionne jamais cette "
+      "balise. N'en ajoute pas si la demande n'a aucun rapport avec une alarme, un minuteur ou un "
+      "agenda.";
+
   /// Consigne de mémorisation (balises retirées de l'affichage par l'appli).
   static const String memoryInstruction =
       "Mémorisation : quand l'utilisateur te confie une information durable et utile "

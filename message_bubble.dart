@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:nebula/core/action_tags.dart';
 import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_theme.dart';
 import 'package:nebula/models/attachment_model.dart';
@@ -11,8 +12,9 @@ import 'package:nebula/widgets/code_block.dart';
 import 'package:nebula/widgets/sources_sheet.dart';
 import 'package:nebula/widgets/thinking_row.dart';
 import 'package:nebula/widgets/typing_indicator.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-/// Message de l'utilisateur (bulle) ou d'Ulysse (texte libre, code, images, actions).
+/// Message de l'utilisateur (bulle) ou d'Ulysse (texte libre, code, tableaux, images, actions).
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
@@ -23,6 +25,8 @@ class MessageBubble extends StatelessWidget {
     this.onSpeak,
     this.speaking = false,
     this.onImageEdit,
+    this.onAction,
+    this.onVersion,
   });
 
   final ChatMessage message;
@@ -34,6 +38,12 @@ class MessageBubble extends StatelessWidget {
 
   /// Appelé quand on demande une modification d'une image créée : (description, modification).
   final void Function(String caption, String modification)? onImageEdit;
+
+  /// Appelé quand on touche « Ajouter » sur une action (alarme, minuteur, agenda).
+  final void Function(PhoneAction action)? onAction;
+
+  /// Changement de version de la réponse (-1 ou +1).
+  final void Function(int delta)? onVersion;
 
   @override
   Widget build(BuildContext context) {
@@ -219,8 +229,11 @@ class MessageBubble extends StatelessWidget {
               child: Text(_captionOf(message.content),
                   style: TextStyle(color: p.muted, fontSize: 14.5, height: 1.4)),
             )
-          else if (message.content.isNotEmpty)
+          else if (message.content.isNotEmpty) ...[
             ..._blocks(context, p, message.content, fg),
+            ..._linkChips(p, message.content),
+          ],
+          for (final a in message.actions) _actionCard(context, p, a),
         ],
         if (message.memoryNote != null && !waiting)
           Padding(
@@ -247,7 +260,8 @@ class MessageBubble extends StatelessWidget {
         if (canAct)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Row(
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (message.content.isNotEmpty)
                   _action(p, Icons.copy_rounded, 'Copier', () {
@@ -266,6 +280,7 @@ class MessageBubble extends StatelessWidget {
                   ),
                 if (onRegenerate != null)
                   _action(p, Icons.refresh_rounded, 'Régénérer', onRegenerate!),
+                if (message.versions.length > 1) _versionSelector(p),
                 if (message.sources.isNotEmpty) ...[
                   const SizedBox(width: 6),
                   SourcesChip(sources: message.sources),
@@ -294,6 +309,93 @@ class MessageBubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 8),
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: body,
+      ),
+    );
+  }
+
+  Widget _versionSelector(AppPalette p) {
+    final i = message.versionIndex;
+    final n = message.versions.length;
+    final label = message.versions[i].label;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          iconSize: 22,
+          icon: Icon(Icons.chevron_left_rounded, color: p.muted),
+          onPressed: i > 0 ? () => onVersion?.call(-1) : null,
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 150),
+          child: Text(
+            '${label != null ? '$label · ' : ''}${i + 1}/$n',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: p.muted, fontSize: 14),
+          ),
+        ),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          iconSize: 22,
+          icon: Icon(Icons.chevron_right_rounded, color: p.muted),
+          onPressed: i < n - 1 ? () => onVersion?.call(1) : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _actionCard(BuildContext context, AppPalette p, PhoneAction a) {
+    final icon = a.type == 'alarm'
+        ? Icons.alarm_rounded
+        : a.type == 'timer'
+            ? Icons.timer_outlined
+            : Icons.event_rounded;
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: p.text),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(a.title,
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                if (a.subtitle.isNotEmpty)
+                  Text(a.subtitle, style: TextStyle(color: p.muted, fontSize: 14)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (a.done)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(Icons.check_circle_rounded, color: p.muted),
+            )
+          else
+            Material(
+              color: p.accent,
+              shape: const StadiumBorder(),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: onAction == null ? null : () => onAction!(a),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  child: Text('Ajouter',
+                      style: TextStyle(
+                          color: p.onAccent, fontWeight: FontWeight.w600, fontSize: 14.5)),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -378,7 +480,10 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  // ----------------------------------------------------------- rendu du texte
+
   static final RegExp _langLine = RegExp(r'^[a-zA-Z0-9+#_-]{0,15}$');
+  static final RegExp _urlRe = RegExp(r'https?://[^\s)\]]+');
 
   List<Widget> _blocks(BuildContext context, AppPalette p, String text, Color fg) {
     final widgets = <Widget>[];
@@ -394,22 +499,134 @@ class MessageBubble extends StatelessWidget {
         }
         widgets.add(CodeBlock(code: part.trimRight(), language: lang));
       } else if (part.trim().isNotEmpty) {
-        widgets.add(
-          SelectableText.rich(
-            TextSpan(
-              style: AppFonts.content(context, size: 16.5, color: fg, height: 1.55),
-              children: _inline(p, _cleanLines(part.trim())),
-            ),
-          ),
-        );
+        widgets.addAll(_textBlocks(context, p, part, fg));
       }
     }
     return widgets;
   }
 
+  bool _isSeparator(String l) => RegExp(
+          r'^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$')
+      .hasMatch(l);
+
+  List<String> _cells(String line) {
+    var t = line.trim();
+    if (t.startsWith('|')) t = t.substring(1);
+    if (t.endsWith('|')) t = t.substring(0, t.length - 1);
+    return t.split('|').map((c) => c.trim()).toList();
+  }
+
+  List<Widget> _textBlocks(BuildContext context, AppPalette p, String text, Color fg) {
+    final lines = text.split('\n');
+    final widgets = <Widget>[];
+    final para = <String>[];
+
+    void flush() {
+      if (para.isEmpty) return;
+      final t = para.join('\n').trim();
+      para.clear();
+      if (t.isEmpty) return;
+      widgets.add(
+        SelectableText.rich(
+          TextSpan(
+            style: AppFonts.content(context, size: 16.5, color: fg, height: 1.55),
+            children: _inline(p, _cleanLines(t)),
+          ),
+        ),
+      );
+    }
+
+    var i = 0;
+    while (i < lines.length) {
+      final trimmed = lines[i].trim();
+      if (trimmed.startsWith('|') && i + 1 < lines.length && _isSeparator(lines[i + 1])) {
+        flush();
+        final rows = <List<String>>[_cells(trimmed)];
+        i += 2;
+        while (i < lines.length && lines[i].trim().startsWith('|')) {
+          rows.add(_cells(lines[i]));
+          i++;
+        }
+        widgets.add(_table(context, p, rows));
+        continue;
+      }
+      if (trimmed.startsWith('>')) {
+        flush();
+        final q = <String>[];
+        while (i < lines.length && lines[i].trim().startsWith('>')) {
+          q.add(lines[i].trim().replaceFirst(RegExp(r'^>\s?'), ''));
+          i++;
+        }
+        widgets.add(_quote(context, p, q.join('\n')));
+        continue;
+      }
+      para.add(lines[i]);
+      i++;
+    }
+    flush();
+    return widgets;
+  }
+
+  Widget _table(BuildContext context, AppPalette p, List<List<String>> rows) {
+    final cols = rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Table(
+          defaultColumnWidth: const IntrinsicColumnWidth(),
+          border: TableBorder.all(color: p.border, borderRadius: BorderRadius.circular(12)),
+          children: [
+            for (var r = 0; r < rows.length; r++)
+              TableRow(
+                decoration: r == 0 ? BoxDecoration(color: p.surfaceHigh) : null,
+                children: [
+                  for (var c = 0; c < cols; c++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 240),
+                        child: Text(
+                          c < rows[r].length ? rows[r][c] : '',
+                          style: AppFonts.content(
+                            context,
+                            size: 14.5,
+                            height: 1.35,
+                            weight: r == 0 ? FontWeight.w700 : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _quote(BuildContext context, AppPalette p, String text) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.only(left: 14),
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: p.border, width: 3)),
+      ),
+      child: SelectableText.rich(
+        TextSpan(
+          style: AppFonts.content(context, size: 16, color: p.muted, height: 1.5),
+          children: _inline(p, text),
+        ),
+      ),
+    );
+  }
+
   String _cleanLines(String text) {
     return text.split('\n').map((line) {
-      var s = line.replaceFirst(RegExp(r'^\s*[\*\-]\s+'), '• ');
+      var s = line.replaceFirstMapped(
+        RegExp(r'^(\s*)[\*\-]\s+'),
+        (m) => '${m[1]}• ',
+      );
       s = s.replaceFirstMapped(
         RegExp(r'^#{1,6}\s+(.*)$'),
         (m) => '**${m[1]}**',
@@ -418,11 +635,14 @@ class MessageBubble extends StatelessWidget {
     }).join('\n');
   }
 
+  static final RegExp _inlineRe = RegExp(
+    r'\*\*(.+?)\*\*|`([^`\n]+)`|\[([^\]]+)\]\((https?://[^)\s]+)\)|(https?://[^\s)\]]+)|(?<![\*\w])\*([^\*\n]+)\*(?!\*)',
+  );
+
   List<InlineSpan> _inline(AppPalette p, String text) {
     final spans = <InlineSpan>[];
-    final re = RegExp(r'\*\*(.+?)\*\*|`([^`\n]+)`');
     var last = 0;
-    for (final m in re.allMatches(text)) {
+    for (final m in _inlineRe.allMatches(text)) {
       if (m.start > last) {
         spans.add(TextSpan(text: text.substring(last, m.start)));
       }
@@ -431,7 +651,7 @@ class MessageBubble extends StatelessWidget {
           text: m.group(1),
           style: const TextStyle(fontWeight: FontWeight.w700),
         ));
-      } else {
+      } else if (m.group(2) != null) {
         spans.add(TextSpan(
           text: m.group(2),
           style: TextStyle(
@@ -440,10 +660,93 @@ class MessageBubble extends StatelessWidget {
             backgroundColor: p.surfaceHigh,
           ),
         ));
+      } else if (m.group(3) != null) {
+        spans.add(TextSpan(
+          text: m.group(3),
+          style: const TextStyle(decoration: TextDecoration.underline),
+        ));
+      } else if (m.group(5) != null) {
+        var url = m.group(5)!;
+        var tail = '';
+        while (url.isNotEmpty && '.,;:!?'.contains(url[url.length - 1])) {
+          tail = url[url.length - 1] + tail;
+          url = url.substring(0, url.length - 1);
+        }
+        spans.add(TextSpan(
+          text: url,
+          style: const TextStyle(decoration: TextDecoration.underline),
+        ));
+        if (tail.isNotEmpty) spans.add(TextSpan(text: tail));
+      } else if (m.group(6) != null) {
+        spans.add(TextSpan(
+          text: m.group(6),
+          style: const TextStyle(fontStyle: FontStyle.italic),
+        ));
       }
       last = m.end;
     }
     if (last < text.length) spans.add(TextSpan(text: text.substring(last)));
     return spans;
+  }
+
+  /// Pastilles cliquables pour les liens du message (hors blocs de code).
+  List<Widget> _linkChips(AppPalette p, String content) {
+    final noCode = content.replaceAll(RegExp(r'```[\s\S]*?```'), ' ');
+    final known = message.sources.map((s) => s.url).toSet();
+    final urls = <String>[];
+    for (final m in _urlRe.allMatches(noCode)) {
+      var u = m.group(0)!;
+      while (u.isNotEmpty && '.,;:!?'.contains(u[u.length - 1])) {
+        u = u.substring(0, u.length - 1);
+      }
+      if (!urls.contains(u) && !known.contains(u)) urls.add(u);
+    }
+    if (urls.isEmpty) return const [];
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final u in urls.take(6))
+              InkWell(
+                borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                onTap: () async {
+                  try {
+                    await launchUrl(Uri.parse(u), mode: LaunchMode.externalApplication);
+                  } catch (_) {}
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(AppTheme.pillRadius),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Favicon(domain: Uri.tryParse(u)?.host ?? '', size: 20),
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 190),
+                        child: Text(
+                          (Uri.tryParse(u)?.host ?? u).replaceFirst('www.', ''),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13.5),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(Icons.open_in_new_rounded, size: 14, color: p.muted),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ];
   }
 }

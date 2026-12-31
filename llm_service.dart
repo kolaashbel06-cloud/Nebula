@@ -27,6 +27,7 @@ class LlmService {
   String visionModel = AppConfig.llmVisionModel;
   String nickname = '';
   String projectContext = '';
+  String personaContext = '';
   String instructions = '';
   String memory = '';
   bool memoryEnabled = true;
@@ -77,12 +78,17 @@ class LlmService {
     'openai/gpt-oss-20b',
   ];
 
+  static const List<String> _days = [
+    'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche',
+  ];
+
   String _systemText(String? webContext) {
     final now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
     final b = StringBuffer(AppStrings.systemPrompt)
       ..write(' ${AppStrings.identity}')
-      ..write(' Date du jour : ${now.year}-${two(now.month)}-${two(now.day)}.');
+      ..write(' Date et heure actuelles : ${now.year}-${two(now.month)}-${two(now.day)} '
+          '${two(now.hour)}:${two(now.minute)} (${_days[now.weekday - 1]}).');
     if (nickname.trim().isNotEmpty) {
       b.write(" L'utilisateur s'appelle ${nickname.trim()}.");
     }
@@ -96,6 +102,14 @@ class LlmService {
         ..write('\n\n')
         ..write(AppStrings.thinkingInstruction);
     }
+    if (personaContext.trim().isNotEmpty) {
+      b
+        ..write('\n\n')
+        ..write(personaContext.trim());
+    }
+    b
+      ..write('\n\n')
+      ..write(AppStrings.actionInstruction);
     if (projectContext.trim().isNotEmpty) {
       b
         ..write('\n\n')
@@ -297,6 +311,7 @@ class LlmService {
     String? systemOverride,
     void Function()? onSent,
     void Function(String model)? onFallback,
+    String? modelOverride,
   }) async* {
     final key = apiKey.trim();
     if (key.isEmpty) {
@@ -305,7 +320,7 @@ class LlmService {
     }
     final hasImage =
         history.any((m) => m.isUser && m.attachments.any((a) => a.isImage));
-    var useModel = hasImage ? visionModel : model;
+    var useModel = modelOverride ?? (hasImage ? visionModel : model);
 
     final client = http.Client();
     try {

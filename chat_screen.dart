@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:nebula/core/action_tags.dart';
 import 'package:nebula/core/app_config.dart';
 import 'package:nebula/core/app_state.dart';
 import 'package:nebula/core/app_strings.dart';
 import 'package:nebula/core/greetings.dart';
+import 'package:nebula/core/personas.dart';
 import 'package:nebula/core/reply_parser.dart';
 import 'package:nebula/core/speech_text.dart';
 import 'package:nebula/core/app_theme.dart';
@@ -18,10 +21,13 @@ import 'package:nebula/models/message_model.dart';
 import 'package:nebula/models/project_model.dart';
 import 'package:nebula/models/search_result_model.dart';
 import 'package:nebula/screens/conversations_screen.dart';
+import 'package:nebula/screens/gallery_screen.dart';
+import 'package:nebula/screens/key_setup_screen.dart';
 import 'package:nebula/screens/projects_screen.dart';
 import 'package:nebula/screens/retrospective_screen.dart';
 import 'package:nebula/screens/settings_screen.dart';
 import 'package:nebula/services/auth_service.dart';
+import 'package:nebula/services/audio_service.dart';
 import 'package:nebula/services/background_service.dart';
 import 'package:nebula/services/chat_repository.dart';
 import 'package:nebula/services/image_gen_service.dart';
@@ -49,6 +55,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _search = WebSearchService();
   final _memory = MemoryService();
   final _imageGen = ImageGenService();
+  final _audio = AudioService();
   final _focus = FocusNode();
   final _repo = ChatRepository();
   final _controller = TextEditingController();
@@ -72,6 +79,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _needsTitle = false;
   ChatMessage? _speaking;
   Project? _project;
+  Persona? _persona;
+  String? _compareModel;
   String? _imageContext;
   ChatMessage? _editing;
   String _greeting = '';
@@ -107,13 +116,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     BackgroundService.ensureHandler();
     BackgroundService.onSpeechDone = _onSpeechDone;
     _scroll.addListener(_onScroll);
-    _loadSettings();
+    _loadSettings().then((_) => _checkIncoming());
+    BackgroundService.onIncoming = _handleIncoming;
     _refreshHistory();
   }
 
   @override
   void dispose() {
     BackgroundService.onSpeechDone = null;
+    BackgroundService.onIncoming = null;
     BackgroundService.stopSpeaking();
     WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
@@ -130,6 +141,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _llm.loadFromSettings();
     _memoryOn = _llm.memoryEnabled;
     await _imageGen.loadFromSettings();
+    await _audio.loadFromSettings();
     if (_greeting.isEmpty) _greeting = Greetings.pick(_llm.nickname);
     _background = await SettingsService.getBackground();
     _autoTitle = await SettingsService.getAutoTitle();
@@ -224,6 +236,124 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             Attachment(name: 'image.jpg', mimeType: 'image/jpeg', bytes: bytes),
           ]);
     } catch (_) {}
+  }
+
+  void _openGallery() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GalleryScreen()));
+  }
+
+  Future<void> _openKeySetup() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => const KeySetupScreen()),
+    );
+    if (ok == true) await _loadSettings();
+  }
+
+  Future<void> _pickPersona() async {
+    final p = AppPalette.of(context);
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final ps in Personas.all)
+                ListTile(
+                  leading: Icon(ps.icon),
+                  title: Text(ps.name),
+                  trailing: _persona?.id == ps.id ? Icon(Icons.check_rounded, color: p.text) : null,
+                  onTap: () => Navigator.pop(ctx, ps.id),
+                ),
+              if (_persona != null)
+                ListTile(
+                  leading: const Icon(Icons.close_rounded),
+                  title: const Text('Aucune personnalité'),
+                  onTap: () => Navigator.pop(ctx, ''),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    setState(() => _persona =
+        chosen.isEmpty ? null : Personas.all.firstWhere((x) => x.id == chosen));
+  }
+
+  Future<void> _pickCompare() async {
+    if (_compareModel != null) {
+      setState(() => _compareModel = null);
+      return;
+    }
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => ModelPickerSheet(service: _llm),
+    );
+    if (chosen != null && mounted) setState(() => _compareModel = chosen);
+  }
+
+  String _shortModel(String m) {
+    if (m == 'openrouter/free') return 'Auto gratuit';
+    final s = m.split('/').last.replaceAll(':free', '');
+    return s.length > 16 ? '${s.substring(0, 16)}…' : s;
+  }
+
+  Future<void> _runAction(PhoneAction a) async {
+    final ok = await BackgroundService.phoneAction(a.toChannel());
+    if (!mounted) return;
+    if (ok) {
+      setState(() => a.done = true);
+    } else {
+      _toast("Impossible d'ouvrir l'application correspondante.");
+    }
+  }
+
+  void _switchVersion(ChatMessage m, int delta) {
+    final i = (m.versionIndex + delta).clamp(0, m.versions.length - 1).toInt();
+    if (i == m.versionIndex) return;
+    setState(() {
+      m.versionIndex = i;
+      m.versions[i].applyTo(m);
+    });
+  }
+
+  Future<void> _runCompare(
+    ChatMessage bot,
+    List<ChatMessage> history,
+    String model,
+    String? webContext,
+  ) async {
+    _toast('Comparaison avec ${_shortModel(model)}…');
+    try {
+      final b = StringBuffer();
+      await for (final c in _llm.streamReply(
+        history,
+        webContext: webContext,
+        modelOverride: model,
+      )) {
+        b.write(c);
+      }
+      final parsed = ReplyParser.parse(b.toString());
+      final text = ActionTags.clean(MemoryTags.clean(parsed.answer)).trim();
+      if (text.isEmpty) {
+        _toast("Le second modèle n'a rien répondu.");
+        return;
+      }
+      final a = ReplyVersion.from(bot, label: _shortModel(_llm.model));
+      final v = ReplyVersion(content: text, thinking: parsed.thinking, label: _shortModel(model));
+      if (mounted) {
+        setState(() {
+          bot.versions = [a, v];
+          bot.versionIndex = 0;
+        });
+      }
+    } catch (e) {
+      _toast(e is LlmException ? e.message : 'Comparaison impossible.');
+    }
   }
 
   Future<void> _openProjects() async {
@@ -388,6 +518,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _pinnedBot = null;
       _editing = null;
       _project = null;
+      _persona = null;
+      _compareModel = null;
       _greeting = Greetings.pick(_llm.nickname);
     });
   }
@@ -475,6 +607,94 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     return true;
   }
 
+  /// Ajoute un fichier : les PDF deviennent des images de pages, les audios sont transcrits.
+  Future<bool> _ingest(String name, Uint8List? bytes, String? mime) async {
+    if (bytes == null || mime == null) return _addAttachment(name, bytes, mime);
+    if (mime == 'application/pdf') {
+      _toast('Lecture du PDF…');
+      final pages = await BackgroundService.renderPdf(bytes, maxPages: 4);
+      if (pages.isEmpty) {
+        _toast('Impossible de lire ce PDF.');
+        return true;
+      }
+      final base = name.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '');
+      var n = 1;
+      for (final pg in pages) {
+        if (!_addAttachment('${base}_p$n.jpg', pg, 'image/jpeg')) return false;
+        n++;
+      }
+      if (pages.length >= 4) _toast('Seules les 4 premières pages sont lues.');
+      return true;
+    }
+    if (mime.startsWith('audio/')) {
+      if (!_audio.configured) {
+        _toast('Pour transcrire un audio, ajoute tes identifiants Cloudflare (Paramètres > Capacités).');
+        return true;
+      }
+      _toast('Transcription en cours…');
+      try {
+        final text = await _audio.transcribe(bytes);
+        final data = Uint8List.fromList(utf8.encode('Transcription de $name :\n$text'));
+        return _addAttachment('$name.txt', data, 'text/plain');
+      } on ImageGenException catch (e) {
+        _toast(e.message);
+        return true;
+      } catch (_) {
+        _toast('Transcription impossible pour le moment.');
+        return true;
+      }
+    }
+    return _addAttachment(name, bytes, mime);
+  }
+
+  Future<void> _checkIncoming() async {
+    final d = await BackgroundService.getInitial();
+    if (d != null) await _handleIncoming(d);
+  }
+
+  Future<void> _handleIncoming(Map<String, dynamic> d) async {
+    if (!mounted) return;
+    final type = d['type'];
+    if (type == 'shortcut') {
+      switch (d['action']) {
+        case 'new_chat':
+          _newChat();
+        case 'voice':
+          await _toggleVoiceMode();
+        case 'image':
+          setState(() => _imageMode = true);
+      }
+      return;
+    }
+    if (type == 'share') {
+      if (_sending) return;
+      if (_messages.isNotEmpty) _newChat();
+      final text = ((d['text'] as String?) ?? '').trim();
+      if (text.isNotEmpty) {
+        _controller.text = text;
+        _controller.selection = TextSelection.collapsed(offset: text.length);
+      }
+      final files = (d['files'] as List?) ?? const [];
+      for (final f in files) {
+        final m = Map<String, dynamic>.from(f as Map);
+        final name = (m['name'] ?? 'fichier').toString();
+        var mime = (m['mime'] ?? '').toString();
+        if (mime.isEmpty || mime == 'application/octet-stream') {
+          mime = Attachment.mimeFromExtension(name.split('.').last) ?? '';
+        }
+        final bytes = m['bytes'];
+        if (!await _ingest(name, bytes is Uint8List ? bytes : null, mime.isEmpty ? null : mime)) {
+          break;
+        }
+      }
+      if (mounted) {
+        setState(() {});
+        _toast('Contenu reçu : ajoute ta question puis envoie.');
+        _focus.requestFocus();
+      }
+    }
+  }
+
   Future<void> _pickFiles({bool imagesOnly = false}) async {
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -486,7 +706,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (result == null) return;
       for (final f in result.files) {
         final mime = Attachment.mimeFromExtension(f.extension);
-        if (!_addAttachment(f.name, f.bytes, mime)) break;
+        if (!await _ingest(f.name, f.bytes, mime)) break;
       }
       if (mounted) setState(() {});
     } catch (_) {
@@ -524,6 +744,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             _menuTile(ctx, Icons.photo_camera_outlined, 'Prendre une photo', 'camera'),
             _menuTile(ctx, Icons.image_outlined, 'Ajouter des photos', 'photos'),
             _menuTile(ctx, Icons.attach_file_rounded, 'Ajouter des fichiers', 'files'),
+            _menuTile(ctx, Icons.theater_comedy_outlined, 'Personnalité', 'persona'),
+            _menuTile(ctx, Icons.compare_arrows_rounded,
+                _compareModel != null ? 'Annuler la comparaison' : 'Comparer deux modèles', 'compare'),
             _menuTile(ctx, Icons.record_voice_over_outlined,
                 _voiceMode ? 'Arrêter la conversation vocale' : 'Conversation vocale', 'voice'),
             _menuTile(ctx, Icons.brush_outlined,
@@ -542,6 +765,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         await _pickFiles(imagesOnly: true);
       case 'files':
         await _pickFiles();
+      case 'persona':
+        await _pickPersona();
+      case 'compare':
+        await _pickCompare();
       case 'voice':
         await _toggleVoiceMode();
       case 'image':
@@ -765,6 +992,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final lastUser = _messages[idx];
     final removed = _messages.last;
     final wasImage = removed.attachments.any((a) => a.isImage);
+    final carry = removed.isError
+        ? <ReplyVersion>[]
+        : (removed.versions.isNotEmpty
+            ? List<ReplyVersion>.of(removed.versions)
+            : [ReplyVersion.from(removed)]);
     setState(() {
       _messages.removeLast();
       _sending = true;
@@ -778,7 +1010,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (id != null) await _repo.deleteLastModelMessage(id);
       });
     }
-    await _generate(lastUser, image: wasImage);
+    await _generate(lastUser, image: wasImage, carry: carry);
   }
 
   String _queryFor(ChatMessage userMsg) {
@@ -819,7 +1051,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _generateImage(ChatMessage userMsg, ChatMessage bot) async {
+  Future<void> _generateImage(
+    ChatMessage userMsg,
+    ChatMessage bot,
+    List<ReplyVersion> carry,
+  ) async {
     final request = userMsg.content.trim();
     final ctx = _imageContext;
     _imageContext = null;
@@ -864,6 +1100,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         bot.status = null;
         bot.attachments = [att];
         bot.content = text;
+        if (carry.isNotEmpty) {
+          bot.versions = [...carry, ReplyVersion.from(bot)];
+          bot.versionIndex = bot.versions.length - 1;
+        }
       });
     }
     if (_background && _lifecycle != AppLifecycleState.resumed) {
@@ -882,10 +1122,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _generate(ChatMessage userMsg, {bool image = false}) async {
+  Future<void> _generate(
+    ChatMessage userMsg, {
+    bool image = false,
+    List<ReplyVersion> carry = const [],
+  }) async {
     final bot = ChatMessage.local('model', '');
     try {
       if (_stopRequested) return;
+      _llm.personaContext = _persona?.prompt ?? '';
       final proj = _project;
       _llm.projectContext = (proj != null && proj.instructions.trim().isNotEmpty)
           ? 'Projet « ${proj.name} » : ${proj.instructions.trim()}'
@@ -904,7 +1149,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _scheduleMeasure();
 
       if (image) {
-        await _generateImage(userMsg, bot);
+        await _generateImage(userMsg, bot, carry);
         return;
       }
 
@@ -977,7 +1222,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 bot.thinkSeconds == null) {
               bot.thinkSeconds = DateTime.now().difference(bot.thinkStart!).inSeconds;
             }
-            bot.content = MemoryTags.clean(parsed.answer);
+            bot.content = ActionTags.clean(MemoryTags.clean(parsed.answer));
           });
         },
         onError: (Object e, StackTrace st) {
@@ -993,7 +1238,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final parsedFinal = ReplyParser.parse(buffer.toString());
       bot.thinking = parsedFinal.thinking;
       bot.thinkingOpen = false;
-      final shown = MemoryTags.clean(parsedFinal.answer);
+      final shown = ActionTags.clean(MemoryTags.clean(parsedFinal.answer));
+      bot.actions = ActionTags.extract(parsedFinal.answer);
       if (shown.trim().isEmpty) {
         if (_stopRequested) {
           _dropBot(bot);
@@ -1006,7 +1252,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         BackgroundService.notify(
             '${AppStrings.appName} a répondu', _preview(shown));
       }
-      if (mounted) setState(() => bot.content = shown);
+      if (mounted) {
+        setState(() {
+          bot.content = shown;
+          if (carry.isNotEmpty) {
+            bot.versions = [...carry, ReplyVersion.from(bot)];
+            bot.versionIndex = bot.versions.length - 1;
+          }
+        });
+      }
       await _persist(() async {
         final id = _conversationId;
         if (_saveHistory && id != null) {
@@ -1018,6 +1272,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (_needsTitle && _autoTitle && convId != null && _saveHistory) {
         _needsTitle = false;
         unawaited(_makeTitle(convId, userMsg.content, shown));
+      }
+      final cmp = _compareModel;
+      if (cmp != null) {
+        _compareModel = null;
+        await _runCompare(bot, history, cmp, webContext);
       }
       if (_voiceMode && mounted) _speak(bot);
       if (_memoryOn) {
@@ -1076,6 +1335,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         onConversations: _openConversations,
         onRetrospective: _openRetrospective,
         onProjects: _openProjects,
+        onGallery: _openGallery,
         onExport: _export,
         onSelect: _openConversation,
         onNew: _newChat,
@@ -1191,6 +1451,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           onSpeak: m.isUser ? null : () => _speak(m),
           speaking: identical(_speaking, m),
           onImageEdit: _editImage,
+          onAction: _runAction,
+          onVersion: (d) => _switchVersion(m, d),
             );
             if (identical(m, _pinnedUser)) {
               item = _measured(_userKey, item);
@@ -1239,9 +1501,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             if (_llm.needsKey) ...[
               const SizedBox(height: 32),
               NebulaButton(
-                label: 'Ajouter ma clé API',
+                label: 'Ajouter ma clé gratuite',
                 icon: Icons.key_rounded,
-                onPressed: _openSettings,
+                onPressed: _openKeySetup,
               ),
             ],
           ],
@@ -1408,7 +1670,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 ],
               ),
             ),
-          if (_webSearch || _imageMode || _voiceMode || _project != null)
+          if (_webSearch || _imageMode || _voiceMode || _project != null || _persona != null || _compareModel != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: SizedBox(
@@ -1431,6 +1693,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         padding: const EdgeInsets.only(right: 8),
                         child: _infoPill(p, Icons.record_voice_over_outlined,
                             'Conversation vocale', _toggleVoiceMode),
+                      ),
+                    if (_persona != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _infoPill(p, _persona!.icon, _persona!.name,
+                            () => setState(() => _persona = null)),
+                      ),
+                    if (_compareModel != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: _infoPill(p, Icons.compare_arrows_rounded,
+                            'vs ${_shortModel(_compareModel!)}',
+                            () => setState(() => _compareModel = null)),
                       ),
                     if (_project != null)
                       Padding(

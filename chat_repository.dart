@@ -170,4 +170,23 @@ class ChatRepository {
 
   Future<Uint8List> downloadImage(String path) =>
       _db.storage.from('images').download(path);
+
+  /// Messages qui contiennent une image créée (les plus récents d'abord).
+  Future<List<Map<String, dynamic>>> listImageMessages() async {
+    if (!enabled) return [];
+    final rows = await _db
+        .from('messages')
+        .select('id, content, image_path, created_at')
+        .not('image_path', 'is', null)
+        .order('created_at', ascending: false)
+        .limit(200);
+    return rows;
+  }
+
+  Future<void> removeImage(String messageId, String path) async {
+    await _db.storage.from('images').remove([path]);
+    try {
+      await _db.from('messages').update({'image_path': null}).eq('id', messageId);
+    } catch (_) {}
+  }
 }

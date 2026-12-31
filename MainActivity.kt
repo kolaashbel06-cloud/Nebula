@@ -1,15 +1,28 @@
 package PKG_PLACEHOLDER
 
+import android.app.KeyguardManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.OpenableColumns
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
 
 class MainActivity : FlutterActivity() {
@@ -17,6 +30,24 @@ class MainActivity : FlutterActivity() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingSpeech: String? = null
+    private var initialData: Map<String, Any?>? = null
+    private var pendingAuth: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            initialData = parseIntent(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val d = parseIntent(intent)
+        if (d != null) {
+            channel?.invokeMethod("incoming", d)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -72,6 +103,39 @@ class MainActivity : FlutterActivity() {
                         val mime = call.argument<String>("mime") ?: "image/jpeg"
                         result.success(if (bytes != null) saveImage(bytes, name, mime) else false)
                     }
+                    "getInitial" -> {
+                        val d = initialData
+                        initialData = null
+                        result.success(d)
+                    }
+                    "renderPdf" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val maxPages = call.argument<Int>("maxPages") ?: 4
+                        result.success(if (bytes != null) renderPdf(bytes, maxPages) else ArrayList<ByteArray>())
+                    }
+                    "phoneAction" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val args = (call.arguments as? Map<String, Any?>) ?: HashMap<String, Any?>()
+                        result.success(phoneAction(args))
+                    }
+                    "deviceAuth" -> {
+                        if (Build.VERSION.SDK_INT < 23) {
+                            result.success(false)
+                        } else {
+                            val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                            if (!km.isDeviceSecure) {
+                                result.success(false)
+                            } else {
+                                val i = km.createConfirmDeviceCredentialIntent("Ulysse", "Déverrouille Ulysse")
+                                if (i == null) {
+                                    result.success(false)
+                                } else {
+                                    pendingAuth = result
+                                    startActivityForResult(i, 7788)
+                                }
+                            }
+                        }
+                    }
                     "requestPermission" -> {
                         if (Build.VERSION.SDK_INT >= 33 &&
                             checkSelfPermission("android.permission.POST_NOTIFICATIONS") !=
@@ -84,6 +148,137 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 7788) {
+            pendingAuth?.success(resultCode == RESULT_OK)
+            pendingAuth = null
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun parseIntent(i: Intent?): Map<String, Any?>? {
+        if (i == null) return null
+        val shortcut = i.getStringExtra("shortcut")
+        if (shortcut != null) {
+            return mapOf("type" to "shortcut", "action" to shortcut)
+        }
+        val action = i.action
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
+        val uris = ArrayList<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            val u = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (u != null) uris.add(u)
+        } else {
+            val list = i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            if (list != null) uris.addAll(list)
+        }
+        val files = ArrayList<Map<String, Any?>>()
+        for (u in uris.take(5)) {
+            val f = readUri(u)
+            if (f != null) files.add(f)
+        }
+        val text = i.getStringExtra(Intent.EXTRA_TEXT)
+        if (text == null && files.isEmpty()) return null
+        return mapOf("type" to "share", "text" to text, "files" to files)
+    }
+
+    private fun readUri(u: Uri): Map<String, Any?>? {
+        return try {
+            val stream = contentResolver.openInputStream(u)
+            if (stream == null) {
+                null
+            } else {
+                val bytes = stream.use { it.readBytes() }
+                if (bytes.size > 9 * 1024 * 1024) {
+                    null
+                } else {
+                    var name = "fichier"
+                    val c = contentResolver.query(u, null, null, null, null)
+                    if (c != null) {
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) {
+                                val n = c.getString(idx)
+                                if (n != null) name = n
+                            }
+                        }
+                        c.close()
+                    }
+                    mapOf("name" to name, "mime" to (contentResolver.getType(u) ?: ""), "bytes" to bytes)
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun phoneAction(args: Map<String, Any?>): Boolean {
+        return try {
+            val type = args["type"] as? String ?: ""
+            val intent: Intent
+            when (type) {
+                "alarm" -> {
+                    intent = Intent(AlarmClock.ACTION_SET_ALARM)
+                    intent.putExtra(AlarmClock.EXTRA_HOUR, (args["hour"] as? Number)?.toInt() ?: 7)
+                    intent.putExtra(AlarmClock.EXTRA_MINUTES, (args["minute"] as? Number)?.toInt() ?: 0)
+                    intent.putExtra(AlarmClock.EXTRA_MESSAGE, args["label"] as? String ?: "")
+                    intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                }
+                "timer" -> {
+                    intent = Intent(AlarmClock.ACTION_SET_TIMER)
+                    intent.putExtra(AlarmClock.EXTRA_LENGTH, (args["seconds"] as? Number)?.toInt() ?: 60)
+                    intent.putExtra(AlarmClock.EXTRA_MESSAGE, args["label"] as? String ?: "")
+                    intent.putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                }
+                else -> {
+                    intent = Intent(Intent.ACTION_INSERT)
+                    intent.data = CalendarContract.Events.CONTENT_URI
+                    intent.putExtra(CalendarContract.Events.TITLE, args["title"] as? String ?: "")
+                    intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, (args["begin"] as? Number)?.toLong() ?: 0L)
+                    intent.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, (args["end"] as? Number)?.toLong() ?: 0L)
+                    intent.putExtra(CalendarContract.Events.EVENT_LOCATION, args["location"] as? String ?: "")
+                    intent.putExtra(CalendarContract.Events.DESCRIPTION, args["description"] as? String ?: "")
+                }
+            }
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun renderPdf(bytes: ByteArray, maxPages: Int): ArrayList<ByteArray> {
+        val out = ArrayList<ByteArray>()
+        val file = File.createTempFile("ulysse_pdf", ".pdf", cacheDir)
+        try {
+            file.writeBytes(bytes)
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            val renderer = PdfRenderer(fd)
+            val count = if (renderer.pageCount < maxPages) renderer.pageCount else maxPages
+            for (i in 0 until count) {
+                val page = renderer.openPage(i)
+                val w = 1100
+                val h = (page.height.toFloat() * w.toFloat() / page.width.toFloat()).toInt()
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                page.close()
+                val stream = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+                out.add(stream.toByteArray())
+                bmp.recycle()
+            }
+            renderer.close()
+            fd.close()
+        } catch (e: Exception) {
+        } finally {
+            file.delete()
+        }
+        return out
     }
 
     private fun notifyTtsDone() {

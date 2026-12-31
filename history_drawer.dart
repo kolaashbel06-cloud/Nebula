@@ -20,6 +20,7 @@ class HistoryDrawer extends StatefulWidget {
     required this.onRetrospective,
     required this.onProjects,
     required this.onExport,
+    required this.onGallery,
   });
 
   final List<Conversation> conversations;
@@ -35,6 +36,7 @@ class HistoryDrawer extends StatefulWidget {
   final VoidCallback onRetrospective;
   final VoidCallback onProjects;
   final ValueChanged<Conversation> onExport;
+  final VoidCallback onGallery;
 
   @override
   State<HistoryDrawer> createState() => _HistoryDrawerState();
@@ -90,6 +92,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             ),
             _navRow(p, Icons.forum_outlined, 'Conversations', w.onConversations),
             _navRow(p, Icons.folder_outlined, 'Projets', w.onProjects),
+            _navRow(p, Icons.photo_library_outlined, 'Mes images', w.onGallery),
             _navRow(p, Icons.insights_rounded, 'Rétrospective', w.onRetrospective),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
